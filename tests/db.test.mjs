@@ -162,6 +162,71 @@ test("base Supabase : pointage, calculs, hors-ligne, sécurité", { skip }, asyn
     assert.ok(bal[empId].length >= 1);
   });
 
+  await t.test("dupliquer un mois sur un an : jours remplis gardés ou remplacés, reprise, passé recalculé", async () => {
+    const W = (start, end) => ({ state: "worked", start, end }), off = { state: "off" };
+    const { addDays, addMonths, monthRange, monthOf, dateToStr, strToDate } = await import("../src/lib/planLogic.js");
+    const month = monthOf(dateToStr(new Date())), targets = Array.from({ length: 12 }, (_, i) => addMonths(month, i + 1));
+    const isSunday = (d) => strToDate(d).getDay() === 0;
+    const daysOf = (ym) => { const { from, to } = monthRange(ym), l = []; for (let d = from; d <= to; d = addDays(d, 1)) l.push(d); return l; };
+    const worked = targets.flatMap(daysOf).filter((d) => !isSunday(d));
+    const staff = Array.from({ length: 12 }, (_, i) => ({ id: `r${i}`, siteId: "s1" }));
+    // Mois modèle : tous les jours sauf le dimanche (« à planifier »).
+    await db.rawBatch(staff.flatMap((e) => daysOf(month).filter((d) => !isSunday(d)).map((date) => ({ t: "plannings", id: `${e.id}_${date}`, op: "set",
+      data: { siteId: "s1", employeeId: e.id, date, morning: W("09:00", "13:00"), evening: off } }))));
+    // Déjà saisis à la main plus loin dans l'année : r0 (autre service) et rVide (rien dans le mois modèle).
+    const D1 = worked[100], D2 = worked[101];
+    await planStore.savePlannings([{ siteId: "s1", employeeId: "r0", date: D1, morning: off, evening: W("14:00", "19:00") },
+      { siteId: "s1", employeeId: "rVide", date: D2, morning: off, evening: W("15:00", "20:00") }], "test");
+    const get = async (e, d) => (await db.getDoc("plannings", `${e}_${d}`)).data();
+    const led = async (e, d) => (await db.getDoc("pauseLedger", `${e}_${d}`)).data();
+    const args = { month, targets, employees: [...staff, { id: "rVide", siteId: "s1" }], by: "test" };
+    const last = worked.at(-1), sunday = targets.flatMap(daysOf).find(isSunday);
+
+    // Arrêt en cours de route puis reprise : rien en double, rien d'oublié.
+    let steps = 0;
+    const part = await planStore.repeatMonth({ ...args, shouldStop: () => steps++ >= 2 });
+    assert.equal(part.stopped, true);
+    assert.ok(part.changed > 0 && part.changed < 12 * worked.length);
+    const seen = [];
+    const r = await planStore.repeatMonth({ ...args, onProgress: (_, m) => seen.push(m) });
+    assert.equal(part.changed + r.changed, 12 * worked.length - 1);
+    assert.equal(r.kept, part.changed + 1);
+    assert.equal(r.employees, 12);
+    assert.deepEqual([...new Set(seen)], targets);
+    assert.deepEqual((await get("r0", D1)).evening, W("14:00", "19:00")); // gardé
+    assert.deepEqual((await get("rVide", D2)).evening, W("15:00", "20:00"));
+    assert.deepEqual((await get("r5", last)).morning, W("09:00", "13:00"));
+    assert.equal(await get("r5", sunday), undefined);     // dimanche « à planifier » : rien créé
+    assert.equal((await planStore.realApi.getPlannings(addDays(monthRange(targets.at(-1)).to, 1), "2099-12-31", ["r5"])).length, 0); // rien après le dernier mois
+    assert.equal(await led("r5", last), undefined);       // pas de ligne de compteur vide un an à l'avance
+
+    // Remplacer : le jour différent est écrasé, l'ancien reste dans l'historique, sa ligne de compteur suit.
+    const r2 = await planStore.repeatMonth({ ...args, keep: false });
+    assert.deepEqual([r2.changed, r2.kept], [1, 0]);
+    assert.deepEqual((await get("r0", D1)).morning, W("09:00", "13:00"));
+    assert.equal((await led("r0", D1)).plannedWorkMinutes, 240);
+    const h = (await planStore.getPlanningHistory("r0")).find((x) => x.date === D1 && x.repeat);
+    assert.deepEqual(h.before.evening, W("14:00", "19:00"));
+    assert.deepEqual([h.repeat.month, h.repeat.first, h.repeat.last, h.repeat.count], [month, targets[0], targets[11], 12]);
+    assert.deepEqual((await get("rVide", D2)).evening, W("15:00", "20:00")); // sans modèle : jamais touché
+
+    // Mois passé : un jour déjà pointé est recalculé avec le nouveau planning (2e lundi d'octobre <- 2e lundi de septembre).
+    await planStore.savePlannings([{ siteId: "s1", employeeId: empId, date: "2026-09-14", morning: W("09:00", "13:00"), evening: off }], "test");
+    await store.setDayTimes(empId, "2026-10-12", { arrival: "09:00", breakOut: null, breakIn: null, departure: "13:30" }, "test");
+    await planStore.repeatMonth({ month: "2026-09", targets: ["2026-10"], employees: [{ id: empId, siteId: "s1" }], by: "test" });
+    const past = await led(empId, "2026-10-12");
+    assert.deepEqual([past.plannedWorkMinutes, past.overtimeMinutes, past.departureDeltaMinutes], [240, 30, 30]);
+
+    // Premier pointage sur un jour dupliqué : la ligne du compteur est créée à ce moment-là.
+    const F = worked[1];
+    await store.saveEmployee({ id: "r1", displayName: "R1", matricule: "901", siteId: "s1" });
+    assert.equal(await planStore.recomputeStale(["r1", "r2"], F, "test"), 0); // planning seul : rien à calculer
+    await store.setDayTimes("r1", F, { arrival: "09:00", breakOut: null, breakIn: null, departure: "13:00" }, "test");
+    assert.equal(await planStore.recomputeStale(["r1", "r2"], F, "test"), 1);
+    assert.equal((await led("r1", F)).expectedBreakMinutes, 12);
+    assert.equal(await led("r2", F), undefined);
+  });
+
   await t.test("sécurité : pas d'écriture directe, journal des badges non supprimable", async () => {
     const { error } = await fake.from("days").select("id").then((x) => x);
     assert.equal(error, null);

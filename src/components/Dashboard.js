@@ -6,7 +6,7 @@ import { StatusPill } from "./ui";
 import { useScope, ScopeFilters } from "./PlanUi";
 import WeekView from "./WeekView";
 import PauseDetail, { Pill, signed } from "./PauseDetail";
-import { computeBalance, fmtMin, periodState, hasPlanning, planSettings, ledgerState, isPendingRow } from "../lib/planLogic";
+import { computeBalance, fmtMin, periodState, hasPlanning, planSettings, ledgerState, isPendingRow, expectedBreakForPlanning } from "../lib/planLogic";
 import { minutesToHHhMM, isoWeekday, weekKey, classifyWeek, countedMinutes } from "../lib/timeLogic";
 
 // Toujours raisonner en date LOCALE (jamais toISOString, qui bascule en UTC
@@ -217,7 +217,7 @@ export default function Dashboard({ employees, sites = [], allowedSiteIds = null
                   <td style={td}>{fmt(d?.breakIn)}{d?.breakIn2 && <> · {fmt(d.breakIn2)}</>}</td>
                   <td style={td} title={d?.arrival2 ? `Journée coupée : ${fmt(d.departure)} départ, ${fmt(d.arrival2)} reprise` : undefined}>{fmt(d?.arrival2 ? d?.departure2 : d?.departure)}</td>
                   <td style={{ ...td, color: "var(--amber)" }}>{d?.breakMinutes ? minutesToHHhMM(d.breakMinutes) : "—"}</td>
-                  <td style={td}>{l && planText(plan) ? fmtMin(l.expectedBreakMinutes) : "—"}</td>
+                  <td style={td}>{planText(plan) ? fmtMin(l ? l.expectedBreakMinutes : expectedBreakForPlanning(plan, pset)) : "—"}</td>
                   <td style={td}>
                     {ledgerState(l) === "off-plan" ? <Pill s="off-plan" /> : c || l?.counted ? (isPendingRow(l) ? <Pill s={l.state} /> : <>{l?.declaredBreakMinutes != null ? fmtMin(l.declaredBreakMinutes) : "—"}{l?.counted && l.deltaBreakMinutes !== 0 && <span style={{ marginLeft: 6, color: l.deltaBreakMinutes < 0 ? "var(--red)" : l.deltaBreakMinutes > 0 ? "var(--green)" : "var(--text-faint)", fontSize: 12 }}>{signed(l.deltaBreakMinutes)}</span>}</>) : isPendingRow(l) ? <Pill s={l.state} /> : "—"}
                   </td>

@@ -407,4 +407,57 @@ export function weeksOfMonth(year, month) {
   while (strToDate(cur) <= last) { out.push(cur); cur = addDays(cur, 7); }
   return out;
 }
+
+// ---------- Duplication d'un mois modèle sur d'autres mois ----------
+// Un mois s'écrit "2026-12". Une semaine (lundi) appartient au mois de son jeudi (règle ISO, déjà
+// utilisée pour le mois affiché) : chaque semaine a donc un seul mois et un seul rang (0 à 4).
+export const monthOf = (dateStr) => dateStr.slice(0, 7);
+export function addMonths(ym, n) { const [y, m] = ym.split("-").map(Number); return monthOf(dateToStr(new Date(y, m - 1 + n, 1))); }
+/** Premier et dernier jour du mois. */
+export function monthRange(ym) { const [y, m] = ym.split("-").map(Number); return { from: `${ym}-01`, to: dateToStr(new Date(y, m, 0)) }; }
+/** Lundis des semaines du mois (4 ou 5). */
+export function isoWeeksOfMonth(ym) {
+  const { from, to } = monthRange(ym);
+  return Array.from({ length: 6 }, (_, i) => addDays(mondayOf(from), 7 * i)).filter((w) => { const thu = addDays(w, 3); return thu >= from && thu <= to; });
+}
+/**
+ * Jour du mois modèle à recopier pour une date : même jour de la semaine, semaine de même rang (1re -> 1re).
+ * Mois de 5 semaines avec un modèle de 4 : la 5e reprend la 1re. Si ce jour tombe hors du mois modèle
+ * (semaine à cheval sur deux mois), on prend le même jour de la semaine voisine, dans le mois.
+ */
+export function modelDateFor(date, modelMonth) {
+  const monday = mondayOf(date);
+  const rank = Math.floor((Number(addDays(monday, 3).slice(8)) - 1) / 7);
+  const weeks = isoWeeksOfMonth(modelMonth), { from, to } = monthRange(modelMonth);
+  const d = addDays(weeks[rank % weeks.length], (strToDate(date).getDay() + 6) % 7);
+  return d < from ? addDays(d, 7) : d > to ? addDays(d, -7) : d;
+}
+/**
+ * Plannings à écrire du jour from au jour to inclus, d'après le mois modèle.
+ * Un jour « à planifier » dans le modèle n'est pas recopié : il ne crée rien et n'efface rien.
+ */
+export function repeatMonthPlans(modelPlans, employees, modelMonth, from, to) {
+  const model = new Map(modelPlans.filter(hasPlanning).map((p) => [`${p.employeeId}_${p.date}`, p]));
+  const out = [];
+  for (let d = from; d <= to; d = addDays(d, 1)) {
+    const src = modelDateFor(d, modelMonth);
+    for (const e of employees) {
+      const p = model.get(`${e.id}_${src}`);
+      if (p) out.push({ siteId: e.siteId || null, employeeId: e.id, date: d, morning: p.morning || null, evening: p.evening || null });
+    }
+  }
+  return out;
+}
+/** Salariés dont le mois est rempli : au moins un jour décidé dans chaque semaine du mois. */
+export function employeesWithFullMonth(plans, ym) {
+  const weeks = isoWeeksOfMonth(ym), seen = new Map();
+  plans.filter((p) => hasPlanning(p) && monthOf(p.date) === ym).forEach((p) => {
+    if (!seen.has(p.employeeId)) seen.set(p.employeeId, new Set());
+    seen.get(p.employeeId).add(mondayOf(p.date));
+  });
+  return [...seen].filter(([, w]) => weeks.every((x) => w.has(x))).map(([id]) => id);
+}
+
 export const MONTHS_FR = ["Janvier", "Février", "Mars", "Avril", "Mai", "Juin", "Juillet", "Août", "Septembre", "Octobre", "Novembre", "Décembre"];
+/** "2026-12" -> "décembre 2026" */
+export const monthLabel = (ym) => `${MONTHS_FR[Number(ym.slice(5)) - 1].toLowerCase()} ${ym.slice(0, 4)}`;

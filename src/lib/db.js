@@ -264,7 +264,8 @@ export function watchQuery(collection, filters, cb, opts = {}) {
           const d = fromRowRev(p.new);
           const cur = rows.get(d.id);
           if (cur && (cur[REV] || 0) > d[REV]) return; // événement en retard
-          if (matches(d, filters)) rows.set(d.id, d); else rows.delete(d.id);
+          if (matches(d, filters)) rows.set(d.id, d);
+          else if (!rows.delete(d.id)) return; // ne concerne pas cette vue (ex. duplication sur une année)
         }
         if (opts.cacheKey) cacheSet(opts.cacheKey, [...rows.values()]);
         emit();
