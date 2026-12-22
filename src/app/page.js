@@ -1,5 +1,5 @@
 "use client";
-import { useEffect, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import {
   watchEmployees, watchSites, watchManagers, getAllManagers,
   saveManager, saveSite,
@@ -18,6 +18,7 @@ import Planning from "../components/Planning";
 import { realApi } from "../lib/planStore";
 import { sendHeartbeat } from "../lib/store";
 import { getDeviceInfo } from "../lib/deviceInfo";
+import { staffForRole } from "../lib/staff";
 
 const TABLET_SITE_KEY = "pointage_tablet_site";
 const TABLET_ID_KEY = "pointage_tablet_id";
@@ -116,6 +117,9 @@ export default function Page() {
     setPinError("Code incorrect");
   }
 
+  const role = session?.role;
+  const staff = useMemo(() => staffForRole(employees, role), [employees, role]);
+
   if (!loaded) {
     return <div style={{ minHeight: "100vh", display: "grid", placeItems: "center", color: "var(--text-dim)" }}>Chargement…</div>;
   }
@@ -124,7 +128,6 @@ export default function Page() {
     return <FirstRun onDone={() => {}} />;
   }
 
-  const role = session?.role;
   const isAdmin = role === "admin";
   const canEdit = isAdmin || role === "director" || role === "supervisor";
   const allowedSiteIds = (!session || isAdmin) ? null : session.siteIds;
@@ -191,9 +194,9 @@ export default function Page() {
         </div>
       </header>
 
-      {tab === "dashboard" && <Dashboard employees={employees} sites={sites} allowedSiteIds={allowedSiteIds} canEdit={canEdit} managerName={session.name} refreshKey={editVersion} onEditDay={(e, d) => setEditDay({ emp: e, date: d })} />}
-      {tab === "planning" && <Planning employees={employees} sites={sites} allowedSiteIds={allowedSiteIds} canEdit api={realApi} managerName={session.name} />}
-      {tab === "recap" && <Recap employees={employees} sites={sites} allowedSiteIds={allowedSiteIds} />}
+      {tab === "dashboard" && <Dashboard employees={staff} sites={sites} allowedSiteIds={allowedSiteIds} canEdit={canEdit} managerName={session.name} refreshKey={editVersion} onEditDay={(e, d) => setEditDay({ emp: e, date: d })} />}
+      {tab === "planning" && <Planning employees={staff} sites={sites} allowedSiteIds={allowedSiteIds} canEdit api={realApi} managerName={session.name} />}
+      {tab === "recap" && <Recap employees={staff} sites={sites} allowedSiteIds={allowedSiteIds} />}
       {tab === "employees" && isAdmin && <Employees employees={employees} sites={sites} allowedSiteIds={allowedSiteIds} />}
       {tab === "sites" && isAdmin && <SitesManagers sites={sites} managers={managers} employees={employees} />}
       {tab === "tablets" && isAdmin && <Tablets sites={sites} />}
