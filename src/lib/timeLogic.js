@@ -63,9 +63,23 @@ export function isoWeekday(dateStr) {
 
 // --- Calcul d'une journée -----------------------------------
 
+/** Minutes entre un départ et un retour de pause ; null si l'un des deux manque. */
+function breakLength(out, back) {
+  const o = toMs(out);
+  let i = toMs(back);
+  if (o == null || i == null) return null;
+  if (i < o) i += DAY_MS; // pause à cheval sur minuit
+  return Math.max(0, Math.round((i - o) / 60000));
+}
+
+/** Pause horodatée de chaque bloc d'une journée coupée : [bloc 1, bloc 2], null = pas d'heures de pause. */
+export function blockBreakMinutes(p) {
+  return [breakLength(p?.breakOut, p?.breakIn), breakLength(p?.breakOut2, p?.breakIn2)];
+}
+
 /**
  * Calcule les métriques d'une journée à partir des badges bruts.
- * @param {Object} p  { arrival, breakOut, breakIn, departure } (Date|ts|null)
+ * @param {Object} p  { arrival, breakOut, breakIn, departure } (Date|ts|null) + 2e bloc { arrival2, breakOut2, breakIn2, departure2 }
  * @param {Object} emp { plannedStart, plannedEnd, contractType }
  * @param {Object} settings { lateToleranceMinutes }
  * @param {string} dateStr "YYYY-MM-DD"
@@ -73,31 +87,26 @@ export function isoWeekday(dateStr) {
  */
 export function computeDay(p, emp, settings, dateStr) {
   const arrival = toMs(p.arrival);
-  const breakOut = toMs(p.breakOut);
-  const breakIn = toMs(p.breakIn);
   let departure = toMs(p.departure);
 
   // Défense minuit : si départ < arrivée, la vacation a traversé minuit.
   if (arrival != null && departure != null && departure < arrival) {
     departure += DAY_MS;
   }
-  // Idem pour retour de pause si incohérent.
-  let bIn = breakIn;
-  if (breakOut != null && bIn != null && bIn < breakOut) bIn += DAY_MS;
 
   // Journée COUPÉE : 2e bloc (arrivée2/départ2). Le temps entre les deux blocs n'est
-  // ni de la présence ni du travail. Pas de pause badgée : la pause de chaque bloc est
-  // celle déclarée avant le départ (breakDecl1, breakDecl2, en minutes).
+  // ni de la présence ni du travail. Pause de chaque bloc : ses heures de pause si elles
+  // existent (breakOut/breakIn, breakOut2/breakIn2), sinon la pause déclarée avant le
+  // départ (breakDecl1, breakDecl2, en minutes). Jamais les deux : ce serait la même pause.
   const arrival2 = toMs(p.arrival2);
   let departure2 = toMs(p.departure2);
   if (arrival2 != null && departure2 != null && departure2 < arrival2) departure2 += DAY_MS;
   const split = arrival2 != null;
 
-  let breakMinutes = 0;
-  if (breakOut != null && bIn != null) {
-    breakMinutes = Math.max(0, Math.round((bIn - breakOut) / 60000));
-  }
-  if (split) breakMinutes += (Number(p.breakDecl1) || 0) + (Number(p.breakDecl2) || 0);
+  const [break1, break2] = blockBreakMinutes(p);
+  const breakMinutes = split
+    ? (break1 ?? (Number(p.breakDecl1) || 0)) + (break2 ?? (Number(p.breakDecl2) || 0))
+    : break1 ?? 0;
 
   // Amplitude = présence totale (départ - arrivée), pause INCLUSE. Journée coupée : somme des blocs.
   const blockMin = (a, d) => (a != null && d != null ? Math.max(0, Math.round((d - a) / 60000)) : 0);

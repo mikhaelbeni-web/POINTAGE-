@@ -88,6 +88,25 @@ test("base Supabase : pointage, calculs, hors-ligne, sécurité", { skip }, asyn
     assert.equal(h2, h1); // recalcul identique : aucune nouvelle trace
   });
 
+  await t.test("journée coupée : pause du 2e bloc corrigée à la main, enregistrée et comptée", async () => {
+    const D5 = "2026-10-08";
+    await planStore.savePlannings([{ siteId: "s1", employeeId: empId, date: D5,
+      morning: { state: "worked", start: "08:30", end: "12:30" }, evening: { state: "worked", start: "13:30", end: "16:30" } }], "test");
+    const times = { arrival: "08:30", breakOut: "10:05", breakIn: "10:27", departure: "12:30", arrival2: "13:34", breakOut2: null, breakIn2: null, departure2: "16:35" };
+    const state = async () => {
+      const r = await planStore.recomputePlanDay(empId, D5, { reason: "test" });
+      const d = (await db.getDoc("days", `s1_${empId}_${D5}`)).data();
+      return [d.spanMinutes, d.breakMinutes, d.workedMinutes, r.row.state, r.row.declaredBreakMinutes, r.row.expectedBreakMinutes];
+    };
+    await store.setDayTimes(empId, D5, times, "test");
+    assert.deepEqual(await state(), [421, 22, 399, "declaration-missing", null, 21]);
+    await store.setDayTimes(empId, D5, { ...times, breakOut2: "15:00", breakIn2: "15:10" }, "test");
+    assert.deepEqual(await state(), [421, 32, 389, "counted", 32, 21]);
+    // Effacer les heures de la 2e pause revient à l'état précédent.
+    await store.setDayTimes(empId, D5, times, "test");
+    assert.deepEqual(await state(), [421, 22, 399, "declaration-missing", null, 21]);
+  });
+
   await t.test("recalculs simultanés : les chiffres correspondent toujours aux dernières heures", async () => {
     const D3 = "2026-11-16";
     await store.setDayTimes(empId, D3, { arrival: "08:00", breakOut: null, breakIn: null, departure: "12:00" }, "test");

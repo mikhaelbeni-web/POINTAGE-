@@ -102,7 +102,7 @@ export default function Dashboard({ employees, sites = [], allowedSiteIds = null
       if (!off) { try { await loadPlan(); } catch (_) { /* planning indisponible : le reste du tableau reste affiché */ } }
     })();
     return () => { off = true; };
-  }, [planApi, viewDate, managerName, loadPlan]); // eslint-disable-line react-hooks/exhaustive-deps
+  }, [planApi, viewDate, managerName, loadPlan, refreshKey]); // eslint-disable-line react-hooks/exhaustive-deps
   const by = (arr) => Object.fromEntries((arr || []).map((x) => [x.employeeId, x]));
   const P = useMemo(() => by(sit?.plans), [sit]);
   const L = useMemo(() => by(sit?.ledger), [sit]);
@@ -213,13 +213,13 @@ export default function Dashboard({ employees, sites = [], allowedSiteIds = null
                   <td style={td}><StatusPill status={status} /></td>
                   <td style={{ ...td, whiteSpace: "nowrap", color: planText(plan) ? "var(--text)" : "var(--text-faint)" }}>{planText(plan) || (d ? "Sans planning" : "—")}</td>
                   <td style={td}>{fmt(d?.arrival)}</td>
-                  <td style={td}>{fmt(d?.breakOut)}</td>
-                  <td style={td}>{fmt(d?.breakIn)}</td>
+                  <td style={td}>{fmt(d?.breakOut)}{d?.breakOut2 && <> · {fmt(d.breakOut2)}</>}</td>
+                  <td style={td}>{fmt(d?.breakIn)}{d?.breakIn2 && <> · {fmt(d.breakIn2)}</>}</td>
                   <td style={td} title={d?.arrival2 ? `Journée coupée : ${fmt(d.departure)} départ, ${fmt(d.arrival2)} reprise` : undefined}>{fmt(d?.arrival2 ? d?.departure2 : d?.departure)}</td>
                   <td style={{ ...td, color: "var(--amber)" }}>{d?.breakMinutes ? minutesToHHhMM(d.breakMinutes) : "—"}</td>
                   <td style={td}>{l && planText(plan) ? fmtMin(l.expectedBreakMinutes) : "—"}</td>
                   <td style={td}>
-                    {ledgerState(l) === "off-plan" ? <Pill s="off-plan" /> : c ? (isPendingRow(l) ? <Pill s={l.state} /> : <>{l?.declaredBreakMinutes != null ? fmtMin(l.declaredBreakMinutes) : "—"}{l?.counted && l.deltaBreakMinutes !== 0 && <span style={{ marginLeft: 6, color: l.deltaBreakMinutes < 0 ? "var(--red)" : l.deltaBreakMinutes > 0 ? "var(--green)" : "var(--text-faint)", fontSize: 12 }}>{signed(l.deltaBreakMinutes)}</span>}</>) : isPendingRow(l) ? <Pill s={l.state} /> : "—"}
+                    {ledgerState(l) === "off-plan" ? <Pill s="off-plan" /> : c || l?.counted ? (isPendingRow(l) ? <Pill s={l.state} /> : <>{l?.declaredBreakMinutes != null ? fmtMin(l.declaredBreakMinutes) : "—"}{l?.counted && l.deltaBreakMinutes !== 0 && <span style={{ marginLeft: 6, color: l.deltaBreakMinutes < 0 ? "var(--red)" : l.deltaBreakMinutes > 0 ? "var(--green)" : "var(--text-faint)", fontSize: 12 }}>{signed(l.deltaBreakMinutes)}</span>}</>) : isPendingRow(l) ? <Pill s={l.state} /> : "—"}
                   </td>
                   <td style={td}>{countedMinutes(d, settings) ? minutesToHHhMM(countedMinutes(d, settings)) : "—"}</td>
                   <td style={td}>

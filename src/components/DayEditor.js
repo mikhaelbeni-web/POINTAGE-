@@ -3,42 +3,52 @@ import { useEffect, useState } from "react";
 import { Modal, Field, inp, btnPrimary, btnGhost } from "./Employees";
 import { setDayTimes, addLeave, getLeaves, deleteLeave, getDaysRange, setCadreHalfDay, getSettings } from "../lib/store";
 import { leaveLabel, LEAVE_TYPES } from "./ui";
-import { minutesToHHhMM } from "../lib/timeLogic";
-import { realApi } from "../lib/planStore";
-import { splitBlocks } from "../lib/planLogic";
+import { minutesToHHhMM, timeOnDate, computeDay } from "../lib/timeLogic";
+import { realApi, recomputePlanDay } from "../lib/planStore";
+import { coupureAsBlocks, blockPauses } from "../lib/planLogic";
 
-function toMin(hhmm) {
-  if (!hhmm) return null;
-  const [h, m] = hhmm.split(":").map(Number);
-  return h * 60 + m;
+const TIME_KEYS = ["arrival", "breakOut", "breakIn", "departure", "arrival2", "breakOut2", "breakIn2", "departure2"];
+const EMPTY_TIMES = Object.fromEntries(TIME_KEYS.map((k) => [k, ""]));
+
+// Aperçu en direct, avec les mêmes calculs que l'enregistrement (timeLogic / planLogic).
+// decl = pauses déclarées à la tablette { breakDecl1, breakDecl2 }, utilisées pour un bloc sans heures de pause.
+function previewDay({ times, decl, planning, settings, date }) {
+  const typed = Object.fromEntries(TIME_KEYS.map((k) => [k, timeOnDate(date, times[k])]));
+  const day = coupureAsBlocks({ ...typed, ...decl }, planning, settings);
+  const m = computeDay(day, {}, settings, date);
+  const hasSpan = !!((day.arrival && day.departure) || (day.arrival2 && day.departure2));
+  return {
+    coupure: day.arrival2 != null && typed.arrival2 == null,
+    span: hasSpan ? m.spanMinutes : null,
+    brk: m.breakMinutes,
+    worked: hasSpan ? Math.max(0, m.spanMinutes - m.breakMinutes) : null,
+    blocks: blockPauses(day, planning, settings),
+  };
 }
 
-// Aperçu en direct : amplitude, pause déduite, temps de travail.
-function LivePreview({ times, split = false }) {
-  const a = toMin(times.arrival);
-  let d = toMin(times.departure);
-  let bo = toMin(times.breakOut), bi = toMin(times.breakIn);
-  // Planning en journée coupée + pause saisie : c'est la coupure (ni présence ni travail), comme deux blocs.
-  const coupure = split && !times.arrival2 && bo != null && bi != null;
-  if (coupure) { times = { ...times, arrival2: times.breakIn, departure2: times.departure }; d = bo; bo = null; bi = null; }
-  let span = null, brk = 0, worked = null;
-  if (a != null && d != null) {
-    span = d < a ? d + 1440 - a : d - a;
-  }
-  if (bo != null && bi != null) {
-    brk = Math.max(0, (bi < bo ? bi + 1440 : bi) - bo);
-  }
-  // Journée coupée : 2e bloc ajouté, l'intervalle entre les deux blocs n'est pas compté.
-  const a2 = toMin(times.arrival2), d2 = toMin(times.departure2);
-  if (a2 != null && d2 != null) span = (span || 0) + (d2 < a2 ? d2 + 1440 - a2 : d2 - a2);
-  if (span != null) worked = Math.max(0, span - brk);
-
+function LivePreview({ times, preview }) {
+  const { coupure, span, brk, worked } = preview;
   return (
-    <div style={{ display: "flex", gap: 20, padding: "10px 14px", background: "var(--ink-2)", borderRadius: 9, fontSize: 14 }}>
+    <div style={{ display: "flex", flexWrap: "wrap", gap: "6px 20px", padding: "10px 14px", background: "var(--ink-2)", borderRadius: 9, fontSize: 14 }}>
       <span style={{ color: "var(--text-dim)" }}>Présence (pause comprise) : <strong style={{ color: "var(--text)" }}>{span != null ? minutesToHHhMM(span) : "—"}</strong></span>
       <span style={{ color: "var(--text-dim)" }}>Pause : <strong style={{ color: "var(--amber)" }}>{brk ? minutesToHHhMM(brk) : "0h00"}</strong></span>
       <span style={{ color: "var(--text-dim)" }}>Heures travaillées : <strong style={{ color: "var(--green)" }}>{worked != null ? minutesToHHhMM(worked) : "—"}</strong></span>
       {coupure && <span style={{ color: "var(--text-faint)", fontSize: 12 }}>Journée coupée au planning : {times.breakOut}–{times.breakIn} = coupure, non comptée</span>}
+    </div>
+  );
+}
+
+// Pause d'un bloc de la journée coupée : prise (heures), déclarée à la tablette, ou seulement attendue.
+function BlockPause({ label, block }) {
+  if (!block) return null;
+  const { taken, source, expected } = block;
+  const exp = expected != null ? `pause attendue : ${expected} min` : null;
+  const text = source === "times" ? `pause prise : ${taken} min`
+    : source === "declared" ? `pause déclarée à la tablette : ${taken} min`
+    : "aucune pause enregistrée";
+  return (
+    <div style={{ gridColumn: "1 / -1", fontSize: 13, color: source ? "var(--text-dim)" : "var(--amber)" }}>
+      {label} · {[text, exp].filter(Boolean).join(" · ")}
     </div>
   );
 }
@@ -50,36 +60,38 @@ function tsToHHMM(ts) {
 }
 
 export default function DayEditor({ emp, date, managerId, onClose }) {
-  const [times, setTimes] = useState({ arrival: "", breakOut: "", breakIn: "", departure: "", arrival2: "", departure2: "" });
+  const [times, setTimes] = useState(EMPTY_TIMES);
+  const [decl, setDecl] = useState({ breakDecl1: null, breakDecl2: null });
   const [leaves, setLeaves] = useState([]);
   const [leaveForm, setLeaveForm] = useState({ type: "cp", startDate: date, endDate: date, note: "" });
   const [saving, setSaving] = useState(false);
-  const [split, setSplit] = useState(false);
+  const [plan, setPlan] = useState({ planning: null, settings: {} });
 
   useEffect(() => {
     (async () => {
       const ds = await getDaysRange(emp.id, date, date);
       if (ds[0]) {
-        setTimes({
-          arrival: tsToHHMM(ds[0].arrival), breakOut: tsToHHMM(ds[0].breakOut),
-          breakIn: tsToHHMM(ds[0].breakIn), departure: tsToHHMM(ds[0].departure),
-          arrival2: tsToHHMM(ds[0].arrival2), departure2: tsToHHMM(ds[0].departure2),
-        });
+        setTimes(Object.fromEntries(TIME_KEYS.map((k) => [k, tsToHHMM(ds[0][k])])));
+        setDecl({ breakDecl1: ds[0].breakDecl1 ?? null, breakDecl2: ds[0].breakDecl2 ?? null });
       }
       setLeaves(await getLeaves(emp.id, date, date));
     })();
     Promise.all([realApi.getPlannings(date, date), getSettings()])
-      .then(([ps, st]) => setSplit(!!splitBlocks(ps.find((p) => p.employeeId === emp.id) || null, st || {})))
-      .catch(() => setSplit(false));
+      .then(([ps, st]) => setPlan({ planning: ps.find((p) => p.employeeId === emp.id) || null, settings: st || {} }))
+      .catch(() => setPlan({ planning: null, settings: {} }));
   }, [emp.id, date]);
+
+  const preview = previewDay({ times, decl, ...plan, date });
+  const timeField = (key, label) => (
+    <Field label={label}><input type="time" style={inp} value={times[key]} onChange={(e) => setTimes({ ...times, [key]: e.target.value })} /></Field>
+  );
 
   async function save() {
     setSaving(true);
-    await setDayTimes(emp.id, date, {
-      arrival: times.arrival || null, breakOut: times.breakOut || null,
-      breakIn: times.breakIn || null, departure: times.departure || null,
-      arrival2: times.arrival2 || null, departure2: times.departure2 || null,
-    }, managerId);
+    await setDayTimes(emp.id, date, Object.fromEntries(TIME_KEYS.map((k) => [k, times[k] || null])), managerId);
+    // Compteur de pauses du jour : mis à jour tout de suite pour le Récap, l'impression et la vue Semaine.
+    try { await recomputePlanDay(emp.id, date, { reason: "correction des horaires", by: managerId }); }
+    catch (_) { /* repris à l'ouverture du tableau de bord (recomputeStale) */ }
     setSaving(false);
     onClose();
   }
@@ -100,14 +112,18 @@ export default function DayEditor({ emp, date, managerId, onClose }) {
               Correction manuelle des horaires. Laisser vide = non pointé. Recalcul automatique après enregistrement.
             </p>
             <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 12 }}>
-              <Field label="Arrivée"><input type="time" style={inp} value={times.arrival} onChange={(e) => setTimes({ ...times, arrival: e.target.value })} /></Field>
-              <Field label="Départ pause"><input type="time" style={inp} value={times.breakOut} onChange={(e) => setTimes({ ...times, breakOut: e.target.value })} /></Field>
-              <Field label="Retour pause"><input type="time" style={inp} value={times.breakIn} onChange={(e) => setTimes({ ...times, breakIn: e.target.value })} /></Field>
-              <Field label="Départ"><input type="time" style={inp} value={times.departure} onChange={(e) => setTimes({ ...times, departure: e.target.value })} /></Field>
-              <Field label="2e arrivée (journée coupée)"><input type="time" style={inp} value={times.arrival2} onChange={(e) => setTimes({ ...times, arrival2: e.target.value })} /></Field>
-              <Field label="2e départ (journée coupée)"><input type="time" style={inp} value={times.departure2} onChange={(e) => setTimes({ ...times, departure2: e.target.value })} /></Field>
+              {timeField("arrival", "Arrivée")}
+              {timeField("breakOut", "Départ pause")}
+              {timeField("breakIn", "Retour pause")}
+              {timeField("departure", "Départ")}
+              <BlockPause label="1er bloc" block={preview.blocks?.[0]} />
+              {timeField("arrival2", "2e arrivée (journée coupée)")}
+              {timeField("breakOut2", "2e départ pause")}
+              {timeField("breakIn2", "2e retour pause")}
+              {timeField("departure2", "2e départ (journée coupée)")}
+              <BlockPause label="2e bloc" block={preview.blocks?.[1]} />
             </div>
-            <LivePreview times={times} split={split} />
+            <LivePreview times={times} preview={preview} />
             <div style={{ display: "flex", justifyContent: "flex-end", gap: 10 }}>
               <button onClick={save} disabled={saving} style={btnPrimary}>{saving ? "…" : "Enregistrer les horaires"}</button>
             </div>
