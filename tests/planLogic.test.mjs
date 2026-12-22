@@ -7,6 +7,7 @@ import {
   repeatEnd, repeatWeekPlans, daysBetween,
 } from "../src/lib/planLogic.js";
 import { computeDay, countedMinutes } from "../src/lib/timeLogic.js";
+import { staffForRole } from "../src/lib/staff.js";
 
 const S = { ...DEFAULT_PLAN_SETTINGS, lateToleranceMinutes: 5 };
 const date = "2026-10-20";
@@ -355,4 +356,17 @@ test("dupliquer sur plusieurs mois : semaines entières, passage d'année, chang
   assert.equal(new Set(out.map((p) => p.employeeId + p.date)).size, out.length); // aucun doublon
   // Date de fin en milieu de semaine : on s'arrête au jour choisi.
   assert.deepEqual(repeatWeekPlans(source, [{ id: "a" }], "2026-12-28", "2027-01-04").map((p) => p.date), ["2026-12-28", "2027-01-03", "2027-01-04"]);
+});
+
+test("fiche « Directeur » : visible par l'admin seulement, la fiche nominative reste visible par tous", () => {
+  const emps = [
+    { id: "a", firstName: "Directeur", displayName: "Directeur Luce Passy" },
+    { id: "b", firstName: " DIRECTEUR ", displayName: "Directeur Baradis" },
+    { id: "c", firstName: "Nizar", displayName: "BALI Nizar", category: "cadre" },
+    { id: "d", displayName: "Sans prénom" },
+  ];
+  const ids = (role) => staffForRole(emps, role).map((e) => e.id).join("");
+  assert.equal(ids("admin"), "abcd");
+  assert.equal(ids("director"), "cd");
+  assert.equal(ids("supervisor"), "cd");
 });
