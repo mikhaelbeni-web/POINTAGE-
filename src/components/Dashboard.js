@@ -195,7 +195,7 @@ export default function Dashboard({ employees, sites = [], allowedSiteIds = null
         <table style={{ width: "100%", borderCollapse: "collapse", fontSize: 14 }}>
           <thead>
             <tr style={{ color: "var(--text-dim)", textAlign: "left" }}>
-              {["Salarié", "Statut", "Planning", "Arrivée", "Pause", "Retour", "Départ", "Durée pause", "Pause attendue", "Pause déclarée", "Présence", "Solde pauses", ""].map((h, i, all) => (
+              {["Salarié", "Statut", "Planning", "Arrivée", "Pause", "Retour", "Départ", "Durée pause", "Pause attendue", "Pause prise", "Présence", "Solde pauses", ""].map((h, i, all) => (
                 <th key={h + i} style={{ padding: "8px 10px", borderBottom: "1px solid var(--line)", fontWeight: 500, ...(i === all.length - 1 ? stickyEnd : {}) }}>{h}</th>
               ))}
             </tr>
@@ -244,7 +244,7 @@ export default function Dashboard({ employees, sites = [], allowedSiteIds = null
         </table>
       </div>
       <p style={{ color: "var(--text-faint)", fontSize: 12, marginTop: 10 }}>
-        Planning, pauses attendues et déclarées viennent du planning du personnel. Sans planning, seules les heures réelles sont conservées : aucun écart n'est calculé.
+        La pause attendue vient du planning. La pause prise vient des heures de pause réelles (badgées ou corrigées), sinon de la déclaration faite au départ. Sans planning, seules les heures réelles sont conservées : aucun écart n'est calculé.
         Pour voir le détail du compteur de pauses d'un salarié, son historique et régulariser : cliquez sur le bouton de la colonne « Solde pauses » (à droite du tableau, faites défiler si besoin).
       </p>
       </>

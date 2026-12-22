@@ -110,8 +110,8 @@ export function buildMonthlyRecap(emp, settings, days, leaves, year, month, ledg
 
 /**
  * Pause prise / attendue d'un jour. Attendue = règle du planning (3 min/h soit 5 % du temps prévu,
- * 20 min dès 6 h, 30 min dès 8 h d'affilée), lue dans le compteur de pauses. Prise = pause déclarée
- * au départ (ou régularisée) ; sans planning, la pause badgée. breakPending = déclaration à régulariser.
+ * 20 min dès 6 h, 30 min dès 8 h d'affilée), lue dans le compteur de pauses. Prise = heures de pause
+ * réelles, sinon pause déclarée au départ (ou régularisée). breakPending = ni heures ni déclaration définitive.
  */
 export function pauseOfDay(d, l) {
   const st = ledgerState(l);

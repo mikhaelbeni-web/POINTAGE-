@@ -380,3 +380,22 @@ test("fiche « Directeur » : visible par l'admin seulement, la fiche nominative
   assert.equal(ids("director"), "cd");
   assert.equal(ids("supervisor"), "cd");
 });
+
+test("journée normale : les heures de pause réelles comptent comme pause prise, avec ou sans déclaration", async () => {
+  const { pauseOfDay } = await import("../src/lib/recap.js");
+  const p = plan(worked("05:45", "12:00"), { state: "off" }); // 6h15 prévues -> 20 min attendues
+  const day = { arrival: at("06:25"), breakOut: at("10:12"), breakIn: at("10:29"), departure: at("12:02") };
+  const run = (declaration, d = day) => computePlanDay({ planning: p, day: d, declaration, emp: {}, settings: S, date });
+  // Planning ajouté après coup, aucune déclaration : 17 min prises sur 20, rien à régulariser.
+  const r = run(null);
+  assert.deepEqual([r.state, r.expectedBreakMinutes, r.declaredBreakMinutes, r.missingBreakMinutes], ["counted", 20, 17, 3]);
+  assert.equal(r.actualWorkMinutes, 337); // présence inchangée
+  assert.deepEqual(pauseOfDay({ breakMinutes: 17 }, r), { breakTaken: 17, breakExpected: 20, breakPending: false, offPlan: false });
+  // Le réel prime sur la déclaration, quelle qu'elle soit.
+  for (const d of [{ status: "taken" }, { status: "pending" }, { status: "none", source: "regularisation" }]) assert.equal(run(d).declaredBreakMinutes, 17);
+  // Double appui (0 min) ou retour manquant : pas une pause, on garde la déclaration.
+  for (const breakIn of [day.breakOut, null]) {
+    assert.equal(run(null, { ...day, breakIn }).state, "declaration-missing");
+    assert.equal(run({ status: "taken" }, { ...day, breakIn }).declaredBreakMinutes, 20);
+  }
+});
