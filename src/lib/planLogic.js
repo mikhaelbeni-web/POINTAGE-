@@ -204,13 +204,17 @@ export function mergeBlockDeclarations(decl) {
 }
 
 /**
+ * Les heures de pause réelles (badgées ou saisies dans Corriger) valent déclaration et priment sur elle.
+ * Journée normale : Départ pause / Retour pause donnent la pause du jour. Une pause de 0 min (double appui
+ * sur la tablette) n'est pas une pause : la déclaration est gardée.
  * Journée coupée : des heures de pause saisies pour un bloc valent déclaration pour ce bloc.
  * Un bloc sans heures garde la déclaration faite à la tablette (ou reste à déclarer).
  * Une régularisation porte sur toute la journée : elle n'est remplacée que si les deux blocs ont leurs heures.
  */
 export function declarationWithBreakTimes(day, decl, isSplitPlan) {
-  if (!day || day.arrival2 == null) return decl || null;
+  if (!day) return decl || null;
   const [b1, b2] = blockBreakMinutes(day);
+  if (day.arrival2 == null) return b1 > 0 ? { status: "partial", declaredMinutes: b1 } : decl || null;
   const both = b1 != null && b2 != null;
   if (!both && (!isSplitPlan || decl?.source === "regularisation")) return decl || null;
   const { block2 = null, ...d1 } = decl || {};
@@ -297,7 +301,7 @@ export function computePlanDay({ planning, day, declaration, emp, settings, date
     out.undertimeMinutes = Math.max(0, plannedWork - out.actualWorkMinutes);
   }
 
-  // Pause : comptée seulement si le départ est enregistré ET la déclaration est définitive.
+  // Pause : comptée seulement si le départ est enregistré ET la pause est connue (heures réelles ou déclaration définitive).
   if (departure == null) { out.state = arrival != null ? "in-progress" : "no-punch"; return out; }
   // Pointé un jour prévu en repos (aucune heure au planning) : pas de pause attendue, rien à régulariser.
   if (!plannedWork) { out.state = "off-plan"; return out; }

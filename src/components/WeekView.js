@@ -47,7 +47,7 @@ export default function WeekView({ staff, sites, dates, source, settings, pset, 
             <th style={th}>Présence semaine</th>
             <th style={th}>Contrat</th>
             <th style={th}>Écart</th>
-            <th style={th} title="Pause prise (déclarée) / pause attendue : 3 min par heure prévue (5 %), 20 min dès 6 h, 30 min dès 8 h d'affilée">Pauses prises / attendues</th>
+            <th style={th} title="Pause prise (heures réelles, sinon déclarée au départ) / pause attendue : 3 min par heure prévue (5 %), 20 min dès 6 h, 30 min dès 8 h d'affilée">Pauses prises / attendues</th>
             <th style={th}>Solde pauses</th>
           </tr>
         </thead>

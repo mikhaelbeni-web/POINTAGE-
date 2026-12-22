@@ -59,7 +59,7 @@ export default function PauseDetail({ emp, api, settings, canEdit, managerName, 
             <Stat label={bal.compensation === "net" ? "Solde net (compensé)" : "Solde net (information)"} value={signed(bal.netBalance)} c="var(--text)" />
           </div>
           <p style={{ fontSize: 13, color: "var(--text-dim)", marginBottom: 12 }}>
-            Calcul : pour chaque journée comptée, pause déclarée − pause attendue. Les minutes manquantes et supplémentaires sont {bal.compensation === "net" ? "compensées entre elles (règle « solde net »)" : "gardées séparées : une pause en plus ne compense pas une pause manquante (règle actuelle)"}. Le solde n'est jamais remis à zéro ; {bal.daysCounted} journée(s) comptée(s)
+            Calcul : pour chaque journée comptée, pause prise − pause attendue. La pause prise vient des heures de pause réelles (badgées ou corrigées), sinon de la déclaration faite au départ. Les minutes manquantes et supplémentaires sont {bal.compensation === "net" ? "compensées entre elles (règle « solde net »)" : "gardées séparées : une pause en plus ne compense pas une pause manquante (règle actuelle)"}. Le solde n'est jamais remis à zéro ; {bal.daysCounted} journée(s) comptée(s)
             {bal.pendingDays > 0 ? `, ${bal.pendingDays} en attente de régularisation (non comptée${bal.pendingDays > 1 ? "s" : ""})` : ""}.
             Il est recalculable à tout moment depuis le planning, les pointages et les déclarations.
           </p>
@@ -67,7 +67,7 @@ export default function PauseDetail({ emp, api, settings, canEdit, managerName, 
           <h4 style={{ margin: "14px 0 6px", fontSize: 14 }}>Journées</h4>
           <div style={{ maxHeight: 250, overflowY: "auto", border: "1px solid var(--line)", borderRadius: 10 }}>
             <table style={{ width: "100%", borderCollapse: "collapse", fontSize: 12 }}>
-              <thead><tr>{["Date", "Attendue", "Déclarée", "Écart", "Cumul net", ""].map((h) => <th key={h} style={{ textAlign: "left", padding: 6, color: "var(--text-dim)", background: "var(--ink-2)" }}>{h}</th>)}</tr></thead>
+              <thead><tr>{["Date", "Attendue", "Prise", "Écart", "Cumul net", ""].map((h) => <th key={h} style={{ textAlign: "left", padding: 6, color: "var(--text-dim)", background: "var(--ink-2)" }}>{h}</th>)}</tr></thead>
               <tbody>
                 {rows.filter((r) => r.hasPlanning).map((r) => {
                   if (r.counted) run += r.deltaBreakMinutes;
