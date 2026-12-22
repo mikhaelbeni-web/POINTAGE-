@@ -3,12 +3,16 @@ import { useEffect, useState } from "react";
 import { Modal, Field, inp, btnPrimary, btnGhost } from "./Employees";
 import { setDayTimes, addLeave, getLeaves, deleteLeave, getDaysRange, setCadreHalfDay, getSettings } from "../lib/store";
 import { leaveLabel, LEAVE_TYPES } from "./ui";
-import { minutesToHHhMM, timeOnDate, computeDay } from "../lib/timeLogic";
+import { minutesToHHhMM, timeOnDate, computeDay, findTimeOrderError } from "../lib/timeLogic";
 import { realApi, recomputePlanDay } from "../lib/planStore";
 import { coupureAsBlocks, blockPauses } from "../lib/planLogic";
 import { loadMonthlyRecap } from "../lib/recapData";
 
 const TIME_KEYS = ["arrival", "breakOut", "breakIn", "departure", "arrival2", "breakOut2", "breakIn2", "departure2"];
+const TIME_LABELS = {
+  arrival: "Arrivée", breakOut: "Départ pause", breakIn: "Retour pause", departure: "Départ",
+  arrival2: "2e arrivée", breakOut2: "2e départ pause", breakIn2: "2e retour pause", departure2: "2e départ",
+};
 const EMPTY_TIMES = Object.fromEntries(TIME_KEYS.map((k) => [k, ""]));
 
 // Aperçu en direct, avec les mêmes calculs que l'enregistrement (timeLogic / planLogic).
@@ -19,6 +23,7 @@ function previewDay({ times, decl, planning, settings, date }) {
   const m = computeDay(day, {}, settings, date);
   const hasSpan = !!((day.arrival && day.departure) || (day.arrival2 && day.departure2));
   return {
+    orderError: findTimeOrderError(typed),
     coupure: day.arrival2 != null && typed.arrival2 == null,
     span: hasSpan ? m.spanMinutes : null,
     brk: m.breakMinutes,
@@ -28,12 +33,12 @@ function previewDay({ times, decl, planning, settings, date }) {
 }
 
 function LivePreview({ times, preview }) {
-  const { coupure, span, brk, worked } = preview;
+  const { orderError, coupure, span, brk, worked } = preview;
   return (
     <div style={{ display: "flex", flexWrap: "wrap", gap: "6px 20px", padding: "10px 14px", background: "var(--ink-2)", borderRadius: 9, fontSize: 14 }}>
       <span style={{ color: "var(--text-dim)" }}>Présence (pause comprise) : <strong style={{ color: "var(--text)" }}>{span != null ? minutesToHHhMM(span) : "—"}</strong></span>
-      <span style={{ color: "var(--text-dim)" }}>Pause : <strong style={{ color: "var(--amber)" }}>{brk ? minutesToHHhMM(brk) : "0h00"}</strong></span>
-      <span style={{ color: "var(--text-dim)" }}>Heures travaillées : <strong style={{ color: "var(--green)" }}>{worked != null ? minutesToHHhMM(worked) : "—"}</strong></span>
+      <span style={{ color: "var(--text-dim)" }}>Pause : <strong style={{ color: "var(--amber)" }}>{orderError ? "—" : minutesToHHhMM(brk)}</strong></span>
+      <span style={{ color: "var(--text-dim)" }}>Heures travaillées : <strong style={{ color: "var(--green)" }}>{worked != null && !orderError ? minutesToHHhMM(worked) : "—"}</strong></span>
       {coupure && <span style={{ color: "var(--text-faint)", fontSize: 12 }}>Journée coupée au planning : {times.breakOut}–{times.breakIn} = coupure, non comptée</span>}
     </div>
   );
@@ -96,11 +101,13 @@ export default function DayEditor({ emp, date, managerId, onClose }) {
   }, [emp.id, date]); // eslint-disable-line
 
   const preview = previewDay({ times, decl, ...plan, date });
+  const { orderError } = preview;
   const timeField = (key, label) => (
     <Field label={label}><input type="time" style={inp} value={times[key]} onChange={(e) => setTimes({ ...times, [key]: e.target.value })} /></Field>
   );
 
   async function save() {
+    if (orderError) return;
     setSaving(true);
     await setDayTimes(emp.id, date, Object.fromEntries(TIME_KEYS.map((k) => [k, times[k] || null])), managerId);
     // Compteur de pauses du jour : mis à jour tout de suite pour le Récap, l'impression et la vue Semaine.
@@ -138,13 +145,18 @@ export default function DayEditor({ emp, date, managerId, onClose }) {
               <BlockPause label="2e bloc" block={preview.blocks?.[1]} />
             </div>
             <LivePreview times={times} preview={preview} />
+            {orderError && (
+              <div role="alert" style={{ fontSize: 13, color: "var(--red)" }}>
+                {TIME_LABELS[orderError.key]} ({times[orderError.key]}) est avant {TIME_LABELS[orderError.before]} ({times[orderError.before]}). Corriger ces heures pour pouvoir enregistrer.
+              </div>
+            )}
             {recapRow?.breakEstimated != null && !preview.brk && (
               <div style={{ fontSize: 13, color: "var(--amber)" }}>
                 Pause estimée, non pointée : {recapRow.breakEstimated} min dans le Récap (attendue : {recapRow.breakExpected} min). Saisir les heures de pause réelles la remplace.
               </div>
             )}
             <div style={{ display: "flex", justifyContent: "flex-end", gap: 10 }}>
-              <button onClick={save} disabled={saving} style={btnPrimary}>{saving ? "…" : "Enregistrer les horaires"}</button>
+              <button onClick={save} disabled={saving || !!orderError} style={{ ...btnPrimary, opacity: orderError ? 0.5 : 1 }}>{saving ? "…" : "Enregistrer les horaires"}</button>
             </div>
           </>
         )}

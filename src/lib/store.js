@@ -9,17 +9,21 @@ import {
   writeBatch, newId, toMs, rawBatch,
 } from "./db";
 import { enqueue, configureOutbox, flush as flushOutbox } from "./outbox";
-import { computeDay, computeCadreDay, checkRest, DEFAULT_SETTINGS } from "./timeLogic";
+import { computeDay, computeCadreDay, checkRest, hasInvalidBreakTimes, DEFAULT_SETTINGS } from "./timeLogic";
 import { coupureAsBlocks } from "./planLogic";
 
 // Version du calcul des jours. 2 : journée coupée saisie en Départ pause / Retour pause
 // = deux blocs (la coupure n'est plus comptée en présence). Les jours calculés avant sont
 // recalculés automatiquement à la lecture (tableau de bord, semaine, récap).
-const CALC_VERSION = 2;
+// 3 : heures de pause incohérentes (retour avant départ) = pause inconnue, plus jamais 23h45.
+// Seuls les jours concernés par un changement de version sont recalculés.
+const CALC_VERSION = 3;
 function needsHeal(d) {
   if (!d || d.category === "cadre") return false;
   if (d.needsRecompute === true) return true;
-  return !!(d.breakOut && d.breakIn && !d.arrival2 && (d.calcVersion || 0) < CALC_VERSION);
+  const version = d.calcVersion || 0;
+  if (version < 3 && hasInvalidBreakTimes(d)) return true;
+  return !!(d.breakOut && d.breakIn && !d.arrival2 && version < 2);
 }
 
 const SETTINGS_ID = "global";

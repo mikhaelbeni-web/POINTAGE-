@@ -141,6 +141,7 @@ export function splitBlocks(planning, settings) {
  */
 export function coupureAsBlocks(times, planning, settings) {
   if (!times || times.arrival2 != null || times.breakOut == null || times.breakIn == null) return times;
+  if (toMs(times.breakIn) < toMs(times.breakOut)) return times; // heures inversées : pas une coupure
   if (!splitBlocks(planning, settings)) return times;
   return { ...times, departure: times.breakOut, arrival2: times.breakIn, departure2: times.departure ?? null,
     breakOut: null, breakIn: null, breakDecl1: null, breakDecl2: null };
