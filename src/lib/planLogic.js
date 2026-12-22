@@ -150,37 +150,56 @@ export function coupureAsBlocks(times, planning, settings) {
 /** Pause attendue de chaque bloc d'une journée coupée ([m, s]) ou null. Chaque bloc suit la règle habituelle (3 min/h, minimum légal, 30 min dès 8 h d'affilée). */
 export function expectedBreakBlocks(planning, settings) {
   const blocks = splitBlocks(planning, settings);
-  if (!blocks) return null;
-  const out = blocks.map((b) => expectedBreakMinutes(b.minutes, settings, b.minutes));
+  return blocks ? breakOfTwoBlocks(blocks[0].minutes, blocks[1].minutes, settings) : null;
+}
+
+/** Pause de deux blocs séparés par une coupure, d'après leurs durées : [bloc 1, bloc 2]. */
+function breakOfTwoBlocks(m1, m2, settings) {
+  const out = [m1, m2].map((m) => expectedBreakMinutes(m, settings, m));
   // Minimum légal du jour (20 min dès 6 h de travail au total) : le complément va au bloc le plus long.
-  const s = planSettings(settings), total = blocks[0].minutes + blocks[1].minutes;
-  const legal = total >= Number(s.breakLegalThresholdMinutes) ? Number(s.breakLegalMinutes) : 0;
-  if (s.breakMode !== "pct" && out[0] + out[1] < legal) out[blocks[0].minutes >= blocks[1].minutes ? 0 : 1] += legal - out[0] - out[1];
+  const s = planSettings(settings);
+  const legal = m1 + m2 >= Number(s.breakLegalThresholdMinutes) ? Number(s.breakLegalMinutes) : 0;
+  if (s.breakMode !== "pct" && out[0] + out[1] < legal) out[m1 >= m2 ? 0 : 1] += legal - out[0] - out[1];
   return out;
+}
+
+const presenceMinutes = (arrival, departure) => computeDay({ arrival, departure }, {}, {}, "").spanMinutes;
+
+/**
+ * Pause DUE de chaque bloc, d'après la présence réelle (départ − arrivée, pause comprise) : [jour] ou [bloc 1, bloc 2].
+ * null tant que le dernier départ manque : la présence n'est pas encore connue. Une pause pointée ne coupe pas la
+ * présence ; seule une journée en deux blocs (2e arrivée) est calculée bloc par bloc.
+ */
+export function dueBreakBlocks(day, settings) {
+  if (!day || day.arrival == null || day.departure == null) return null;
+  const m1 = presenceMinutes(day.arrival, day.departure);
+  if (day.arrival2 == null) return [expectedBreakMinutes(m1, settings, m1)];
+  if (day.departure2 == null) return null;
+  return breakOfTwoBlocks(m1, presenceMinutes(day.arrival2, day.departure2), settings);
 }
 
 /**
  * Pause de chaque bloc d'une journée coupée, pour l'affichage : [bloc 1, bloc 2], ou null si la journée n'a pas de 2e bloc.
  * taken = minutes prises (heures de pause, sinon déclaration à la tablette), null si rien n'est enregistré ;
- * source = "times" | "declared" | null ; expected = pause attendue : celle du planning coupé, sinon la règle
- * appliquée à la durée réelle du bloc. L'attendue n'est jamais comptée comme prise.
+ * source = "times" | "declared" | null ; expected = pause due d'après la présence réelle (planning du bloc tant
+ * que le dernier départ manque). La pause due n'est jamais comptée comme prise.
  */
 export function blockPauses(day, planning, settings) {
   if (!day || day.arrival2 == null) return null;
-  const planned = expectedBreakBlocks(planning, settings);
+  const due = dueBreakBlocks(day, settings) || expectedBreakBlocks(planning, settings);
   const timed = blockBreakMinutes(day);
   return [["arrival", "departure", "breakDecl1"], ["arrival2", "departure2", "breakDecl2"]].map(([a, d, declKey], i) => {
-    const length = computeDay({ arrival: day[a], departure: day[d] }, {}, {}, "").spanMinutes;
+    const length = presenceMinutes(day[a], day[d]);
     const declared = day[declKey] ?? null;
     return {
       taken: timed[i] ?? declared,
       source: timed[i] != null ? "times" : declared != null ? "declared" : null,
-      expected: planned ? planned[i] : length ? expectedBreakMinutes(length, settings, length) : null,
+      expected: due ? due[i] : length ? expectedBreakMinutes(length, settings, length) : null,
     };
   });
 }
 
-/** Pause attendue d'un planning (0 sans planning). Journée coupée : somme des pauses de chaque bloc. À utiliser partout plutôt que expectedBreakMinutes. */
+/** Pause PRÉVUE d'un planning (0 sans planning) : annoncée à la tablette avant le départ, et base de la pause prise non pointée. Journée coupée : somme des pauses de chaque bloc. À utiliser partout plutôt que expectedBreakMinutes. */
 export function expectedBreakForPlanning(planning, settings) {
   if (!hasPlanning(planning)) return 0;
   const blocks = expectedBreakBlocks(planning, settings);
@@ -229,9 +248,9 @@ export function declarationWithBreakTimes(day, decl, isSplitPlan) {
 // ---------- Déclaration de pause ----------
 // status : "taken" (pauses prévues prises) | "partial" | "none" (non prise)
 //          | "pending" (à régulariser : départ enregistré sans déclaration)
-export function declaredBreakMinutes(decl, expected) {
+export function declaredBreakMinutes(decl, planned) {
   if (!decl) return null;
-  if (decl.status === "taken") return expected;
+  if (decl.status === "taken") return planned;
   if (decl.status === "none") return 0;
   if (decl.status === "partial") return Math.max(0, Math.round(Number(decl.declaredMinutes) || 0));
   return null; // pending
@@ -253,11 +272,12 @@ export function computePlanDay({ planning, day, declaration, emp, settings, date
   const s = planSettings(settings);
   const plan = hasPlanning(planning);
   const plannedWork = plannedWorkMinutes(planning);
-  const expectedBreak = plan ? expectedBreakForPlanning(planning, s) : 0;
+  const plannedBreak = plan ? expectedBreakForPlanning(planning, s) : 0;
 
   const out = {
     date, hasPlanning: plan, planningStatus: planningStatus(planning),
-    plannedWorkMinutes: plannedWork, expectedBreakMinutes: expectedBreak,
+    // plannedBreakMinutes = pause prévue (planning) ; expectedBreakMinutes = pause due (présence réelle, dès que le départ est pointé).
+    plannedWorkMinutes: plannedWork, plannedBreakMinutes: plannedBreak, expectedBreakMinutes: plannedBreak,
     actualWorkMinutes: null, overtimeMinutes: 0, undertimeMinutes: 0,
     arrivalDeltaMinutes: null, departureDeltaMinutes: null,
     arrivalFlag: null, departureFlag: null,
@@ -306,12 +326,16 @@ export function computePlanDay({ planning, day, declaration, emp, settings, date
   if (departure == null) { out.state = arrival != null ? "in-progress" : "no-punch"; return out; }
   // Pointé un jour prévu en repos (aucune heure au planning) : pas de pause attendue, rien à régulariser.
   if (!plannedWork) { out.state = "off-plan"; return out; }
+  const due = dueBreakBlocks(day, s);
+  if (due) out.expectedBreakMinutes = due.reduce((a, m) => a + m, 0);
+  const expectedBreak = out.expectedBreakMinutes;
   const isSplitPlan = !!splitBlocks(planning, s);
   declaration = declarationWithBreakTimes(day, declaration, isSplitPlan);
   // Une régularisation couvre toute la journée : pas de 2e bloc à attendre.
   const blockTwoMissing = !!(declaration && isSplitPlan && day?.arrival2 != null && !declaration.block2 && declaration.source !== "regularisation");
   declaration = mergeBlockDeclarations(declaration);
-  const declared = declaredBreakMinutes(declaration, expectedBreak);
+  // « Pauses prévues prises » : le salarié confirme la pause du planning, avant que sa présence finale soit connue.
+  const declared = declaredBreakMinutes(declaration, plannedBreak);
   // Aucune déclaration et un bloc sans pause connue : le total du jour reste inconnu.
   out.declaredBreakMinutes = blockTwoMissing && !out.declarationStatus ? null : declared;
   if (!declaration || blockTwoMissing) { out.state = "declaration-missing"; return out; }

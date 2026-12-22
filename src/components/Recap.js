@@ -176,7 +176,7 @@ function RecapSheet({ emp, weeks, totals, year, month, sites = [] }) {
           <table style={{ width: "100%", borderCollapse: "collapse", fontSize: 13 }}>
             <thead>
               <tr style={{ color: "var(--text-dim)", textAlign: "left" }}>
-                {["Date", "Magasin", "Arrivée", "Départ", "Pause prise / attendue", "Présence", "Statut"].map((h) => (
+                {["Date", "Magasin", "Arrivée", "Départ", "Pause prise / due", "Présence", "Statut"].map((h) => (
                   <th key={h} style={cellH}>{h}</th>
                 ))}
               </tr>
@@ -214,13 +214,15 @@ function RecapSheet({ emp, weeks, totals, year, month, sites = [] }) {
 
       <div style={{ fontSize: 12, color: "var(--text-faint)", marginBottom: 8 }}>⚑ = pointage dans un magasin autre que le magasin de rattachement</div>
       {totals.breakEstimated > 0 && (
-        
+        <div style={{ fontSize: 12, color: "var(--text-dim)", marginBottom: 8 }}>
+          Pauses non pointées, estimées automatiquement autour de la pause prévue au planning, les jours suivants : {estimatedDays.join(", ")} {MONTHS[month - 1].toLowerCase()}.
+        </div>
       )}
       <div style={{ marginTop: 8, padding: "12px 0", borderTop: "2px solid var(--line)", display: "flex", gap: 24, flexWrap: "wrap", fontSize: 14 }}>
         <Total label="Total heures de présence" value={minutesToHHhMM(totals.workedMinutes)} />
         <Total label={totals.overtimeType === "complementary" ? "H. complémentaires" : "H. supplémentaires"} value={minutesToHHhMM(totals.overtimeMinutes)} />
         <Total label="Absences" value={String(totals.absences)} />
-        <Total label="Pauses prises / attendues (3 min/h = 5 %)" value={`${minutesToHHhMM(totals.breakTaken + totals.breakEstimated)} / ${minutesToHHhMM(totals.breakExpected)}${totals.breakPending ? ` · ${totals.breakPending} j à régulariser` : ""}`}
+        <Total label="Pauses prises / dues (3 min/h = 5 %)" value={`${minutesToHHhMM(totals.breakTaken + totals.breakEstimated)} / ${minutesToHHhMM(totals.breakExpected)}${totals.breakPending ? ` · ${totals.breakPending} j à régulariser` : ""}`}
           detail={totals.breakEstimated > 0 ? `dont ${minutesToHHhMM(totals.breakEstimated)} estimées, non pointées` : null} />
       </div>
 

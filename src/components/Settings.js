@@ -61,14 +61,14 @@ export default function Settings() {
         </Field>
 
         <h3 style={{ fontSize: 16, fontWeight: 600, marginTop: 8 }}>Pauses (déclaration au départ)</h3>
-        <Field label="Règle de calcul de la pause attendue" hint="Le calcul à 5 % n'est pas la seule obligation : le droit commun impose 20 min consécutives dès 6 h de travail. À valider selon votre convention collective.">
+        <Field label="Règle de calcul de la pause (prévue et due)" hint="Le calcul à 5 % n'est pas la seule obligation : le droit commun impose 20 min consécutives dès 6 h de travail. À valider selon votre convention collective.">
           <select style={inp} value={s.breakMode} onChange={(e) => setS({ ...s, breakMode: e.target.value })}>
             <option value="max">Le plus favorable : 5 % du temps de travail, avec le minimum légal</option>
             <option value="pct">Pourcentage seul</option>
             <option value="legal">Minimum légal seul</option>
           </select>
         </Field>
-        <Field label="Pourcentage du temps de travail prévu" hint="Défaut 5 % = 3 min par heure (arrondi à la minute supérieure : 7 h → 21 min)">
+        <Field label="Pourcentage du temps de travail" hint="Défaut 5 % = 3 min par heure (arrondi à la minute supérieure : 7 h → 21 min)">
           <input style={{ ...inp, width: 90 }} inputMode="numeric" value={s.breakPercent} onChange={(e) => setS({ ...s, breakPercent: e.target.value.replace(/\D/g, "") })} />
         </Field>
         <Field label="Pause minimale légale (minutes)" hint="Défaut 20 min">

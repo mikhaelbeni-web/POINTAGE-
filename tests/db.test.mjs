@@ -99,12 +99,12 @@ test("base Supabase : pointage, calculs, hors-ligne, sécurité", { skip }, asyn
       return [d.spanMinutes, d.breakMinutes, d.workedMinutes, r.row.state, r.row.declaredBreakMinutes, r.row.expectedBreakMinutes];
     };
     await store.setDayTimes(empId, D5, times, "test");
-    assert.deepEqual(await state(), [421, 22, 399, "declaration-missing", null, 21]);
+    assert.deepEqual(await state(), [421, 22, 399, "declaration-missing", null, 22]);
     await store.setDayTimes(empId, D5, { ...times, breakOut2: "15:00", breakIn2: "15:10" }, "test");
-    assert.deepEqual(await state(), [421, 32, 389, "counted", 32, 21]);
+    assert.deepEqual(await state(), [421, 32, 389, "counted", 32, 22]);
     // Effacer les heures de la 2e pause revient à l'état précédent.
     await store.setDayTimes(empId, D5, times, "test");
-    assert.deepEqual(await state(), [421, 22, 399, "declaration-missing", null, 21]);
+    assert.deepEqual(await state(), [421, 22, 399, "declaration-missing", null, 22]);
   });
 
   await t.test("recalculs simultanés : les chiffres correspondent toujours aux dernières heures", async () => {

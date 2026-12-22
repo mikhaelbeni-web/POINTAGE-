@@ -48,7 +48,7 @@ export function createDemoApi(todayStr) {
       state.ledgerHist.push({ id: String(state.ledgerHist.length), ledgerId: id, employeeId: empId, date, reason, by,
         before: prev ? Object.fromEntries(keys.map((k) => [k, prev[k]])) : null, after: Object.fromEntries(keys.map((k) => [k, row[k]])), atMs: Date.now() });
     }
-    return { row, impact: { expectedBefore: prev?.expectedBreakMinutes ?? null, expectedAfter: row.expectedBreakMinutes, deltaBefore: prev?.deltaBreakMinutes ?? 0, deltaAfter: row.deltaBreakMinutes, plannedBefore: prev?.plannedWorkMinutes ?? null, plannedAfter: row.plannedWorkMinutes } };
+    return { row, impact: { expectedBefore: prev?.plannedBreakMinutes ?? null, expectedAfter: row.plannedBreakMinutes, deltaBefore: prev?.deltaBreakMinutes ?? 0, deltaAfter: row.deltaBreakMinutes, plannedBefore: prev?.plannedWorkMinutes ?? null, plannedAfter: row.plannedWorkMinutes } };
   }
 
   // ----- Données de départ : la semaine en cours + la précédente -----
@@ -145,7 +145,7 @@ export function createDemoApi(todayStr) {
     getPlanningHistory: async (empId) => state.planHist.filter((h) => h.employeeId === empId).sort((a, b) => b.atMs - a.atMs),
     async regularise({ empId, date, status, declaredMinutes, by, note }) {
       const id = key(empId, date);
-      const expected = state.ledger[id]?.expectedBreakMinutes ?? 0;
+      const expected = state.ledger[id]?.plannedBreakMinutes ?? 0;
       state.decls[id] = { siteId: empOf(empId).siteId, employeeId: empId, date, status, declaredMinutes: status === "partial" ? declaredMinutes : status === "none" ? 0 : expected, expectedMinutesAtDeclaration: expected, source: "regularisation", by, note, atMs: Date.now() };
       const r = recompute(empId, date, "régularisation", by); notify(); return r;
     },

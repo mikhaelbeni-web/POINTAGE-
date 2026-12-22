@@ -188,7 +188,7 @@ export function buildDeclaration({ siteId, empId, date, status, declaredMinutes,
 /** Régularisation par la direction (oubli, panne) : conserve la trace de qui a corrigé et pourquoi. */
 export async function regulariseDeclaration({ empId, date, status, declaredMinutes, by, note }) {
   const led = (await getDoc("pauseLedger", dayKey(empId, date))).data();
-  const d = buildDeclaration({ siteId: led?.siteId || null, empId, date, status, declaredMinutes, expectedMinutes: led?.expectedBreakMinutes ?? 0, source: "regularisation", by, note });
+  const d = buildDeclaration({ siteId: led?.siteId || null, empId, date, status, declaredMinutes, expectedMinutes: led?.plannedBreakMinutes ?? led?.expectedBreakMinutes ?? 0, source: "regularisation", by, note });
   await setDoc("breakDeclarations", declarationRef(empId, date), d);
   return recomputePlanDay(empId, date, { reason: "régularisation", by });
 }
@@ -275,7 +275,7 @@ export async function recomputePlanDay(empId, date, { reason = "calcul", by = nu
     result = {
       row, changed,
       impact: {
-        expectedBefore: prev ? prev.expectedBreakMinutes ?? null : null, expectedAfter: row.expectedBreakMinutes,
+        expectedBefore: prev ? prev.plannedBreakMinutes ?? prev.expectedBreakMinutes ?? null : null, expectedAfter: row.plannedBreakMinutes,
         deltaBefore: prev ? prev.deltaBreakMinutes ?? 0 : 0, deltaAfter: row.deltaBreakMinutes,
         plannedBefore: prev ? prev.plannedWorkMinutes ?? null : null, plannedAfter: row.plannedWorkMinutes,
       },

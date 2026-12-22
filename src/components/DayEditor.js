@@ -44,11 +44,11 @@ function LivePreview({ times, preview }) {
   );
 }
 
-// Pause d'un bloc de la journée coupée : prise (heures), déclarée à la tablette, ou seulement attendue.
+// Pause d'un bloc de la journée coupée : prise (heures), déclarée à la tablette, ou seulement due.
 function BlockPause({ label, block }) {
   if (!block) return null;
   const { taken, source, expected } = block;
-  const exp = expected != null ? `pause attendue : ${expected} min` : null;
+  const exp = expected != null ? `pause due : ${expected} min` : null;
   const text = source === "times" ? `pause prise : ${taken} min`
     : source === "declared" ? `pause déclarée à la tablette : ${taken} min`
     : "aucune pause enregistrée";
@@ -152,7 +152,7 @@ export default function DayEditor({ emp, date, managerId, onClose }) {
             )}
             {recapRow?.breakEstimated != null && !preview.brk && (
               <div style={{ fontSize: 13, color: "var(--amber)" }}>
-                Pause estimée, non pointée : {recapRow.breakEstimated} min dans le Récap (attendue : {recapRow.breakExpected} min). Saisir les heures de pause réelles la remplace.
+                Pause estimée, non pointée : {recapRow.breakEstimated} min dans le Récap (due : {recapRow.breakExpected} min). Saisir les heures de pause réelles la remplace.
               </div>
             )}
             <div style={{ display: "flex", justifyContent: "flex-end", gap: 10 }}>
