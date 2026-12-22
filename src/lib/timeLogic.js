@@ -63,18 +63,58 @@ export function isoWeekday(dateStr) {
 
 // --- Calcul d'une journée -----------------------------------
 
-/** Minutes entre un départ et un retour de pause ; null si l'un des deux manque. */
-function breakLength(out, back) {
-  const o = toMs(out);
-  let i = toMs(back);
-  if (o == null || i == null) return null;
-  if (i < o) i += DAY_MS; // pause à cheval sur minuit
-  return Math.max(0, Math.round((i - o) / 60000));
+/**
+ * Heures d'un bloc [arrivée, départ pause, retour pause, départ] en ms. Si le départ est avant l'arrivée,
+ * la vacation passe minuit : les heures plus petites que l'arrivée sont celles du lendemain.
+ */
+function blockTimes(...times) {
+  const [a, o, i, d] = times.map(toMs);
+  const overnight = a != null && d != null && d < a;
+  return [a, o, i, d].map((t) => (overnight && t != null && t < a ? t + DAY_MS : t));
 }
 
-/** Pause horodatée de chaque bloc d'une journée coupée : [bloc 1, bloc 2], null = pas d'heures de pause. */
+/**
+ * Minutes de pause d'un bloc ; null si une heure de pause manque ou si les heures sont incohérentes
+ * (retour avant le départ en pause, pause hors de la présence) : aucune durée ne peut en être déduite.
+ */
+function breakLength(arrival, out, back, departure) {
+  const [a, o, i, d] = blockTimes(arrival, out, back, departure);
+  if (o == null || i == null) return null;
+  if (i < o || (a != null && o < a) || (d != null && i > d)) return null;
+  return Math.round((i - o) / 60000);
+}
+
+/** Pause horodatée de chaque bloc d'une journée coupée : [bloc 1, bloc 2], null = pas d'heures de pause exploitables. */
 export function blockBreakMinutes(p) {
-  return [breakLength(p?.breakOut, p?.breakIn), breakLength(p?.breakOut2, p?.breakIn2)];
+  return [breakLength(p?.arrival, p?.breakOut, p?.breakIn, p?.departure), breakLength(p?.arrival2, p?.breakOut2, p?.breakIn2, p?.departure2)];
+}
+
+/** Vrai si des heures de pause sont enregistrées mais incohérentes : le jour est à corriger, jamais à estimer. */
+export function hasInvalidBreakTimes(p) {
+  if (!p) return false;
+  const [b1, b2] = blockBreakMinutes(p);
+  return (p.breakOut != null && p.breakIn != null && b1 == null) || (p.breakOut2 != null && p.breakIn2 != null && b2 == null);
+}
+
+/**
+ * Première heure saisie dans le désordre : { key, before } = l'heure key est avant l'heure before, qui devrait
+ * la précéder. null si tout est dans l'ordre. Un départ avant l'arrivée reste accepté (vacation passant minuit).
+ */
+export function findTimeOrderError(times) {
+  const blocks = [["arrival", "breakOut", "breakIn", "departure"], ["arrival2", "breakOut2", "breakIn2", "departure2"]];
+  for (const keys of blocks) {
+    const values = blockTimes(...keys.map((k) => times[k]));
+    let prev = -1;
+    for (let n = 0; n < keys.length; n++) {
+      if (values[n] == null) continue;
+      if (prev >= 0 && values[n] < values[prev]) return { key: keys[n], before: keys[prev] };
+      prev = n;
+    }
+  }
+  const [arrival, departure, arrival2] = [times.arrival, times.departure, times.arrival2].map(toMs);
+  const overnight = arrival != null && departure != null && departure < arrival;
+  if (arrival2 != null && departure != null && !overnight && arrival2 < departure) return { key: "arrival2", before: "departure" };
+  return null;
 }
 
 /**

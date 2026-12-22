@@ -6,7 +6,7 @@ import {
   computeBalance, paginateRows, mondayOf, weeksOfMonth, contractMonthMinutes, DEFAULT_PLAN_SETTINGS,
   addDays, isoWeeksOfMonth, modelDateFor, repeatMonthPlans, employeesWithFullMonth, monthRange, addMonths, monthLabel,
 } from "../src/lib/planLogic.js";
-import { computeDay, countedMinutes } from "../src/lib/timeLogic.js";
+import { computeDay, countedMinutes, findTimeOrderError, hasInvalidBreakTimes } from "../src/lib/timeLogic.js";
 import { staffForRole } from "../src/lib/staff.js";
 
 const S = { ...DEFAULT_PLAN_SETTINGS, lateToleranceMinutes: 5 };
@@ -454,4 +454,47 @@ test("pauses estimées : journée coupée avec une pause réelle sur un seul blo
   const run = (day) => estimateMissingBreaks([{ day: { date, ...day, ...computeDay(day, {}, S, date) }, ledger: computePlanDay({ planning: p, day, declaration: null, emp: {}, settings: S, date }) }], S);
   assert.deepEqual(run(raw), { [date]: 24 });
   assert.deepEqual(run({ ...raw, breakOut: at("10:00"), breakIn: at("10:10") }), {});
+});
+
+test("heures de pause incohérentes : jamais 23h45, jour à régulariser et non estimé", async () => {
+  const { pauseOfDay, estimateMissingBreaks } = await import("../src/lib/recap.js");
+  const day = (a, o, i, d) => ({ date, arrival: at(a), breakOut: at(o), breakIn: at(i), departure: at(d) });
+  const p = plan(worked("08:45", "13:00"), { state: "off" });
+  // Retour avant départ (cas réel), retour après le départ, pause avant l'arrivée.
+  for (const d of [day("08:00", "10:30", "10:15", "13:00"), day("07:00", "11:00", "18:18", "13:30"), day("14:04", "10:50", "11:12", "21:28")]) {
+    const m = computeDay(d, {}, S, date);
+    assert.equal(m.breakMinutes, 0);
+    assert.ok(m.spanMinutes > 0 && hasInvalidBreakTimes(d));
+    const row = computePlanDay({ planning: p, day: d, declaration: null, emp: {}, settings: S, date });
+    assert.equal(row.state, "declaration-missing");
+    assert.equal(pauseOfDay({ ...d, ...m }, row).breakPending, true);
+    assert.deepEqual(estimateMissingBreaks([{ day: { ...d, ...m }, ledger: row }], S), {});
+  }
+  // Heures inversées avec un planning coupé : pas lues comme deux blocs.
+  const inverted = day("09:00", "14:00", "13:00", "18:00");
+  const split = computePlanDay({ planning: plan(worked("09:00", "13:00"), worked("14:00", "18:00")), day: inverted, declaration: null, emp: {}, settings: S, date });
+  assert.deepEqual([split.actualWorkMinutes, split.state], [540, "declaration-missing"]);
+  // 2e bloc : même règle, la pause du 1er bloc reste comptée.
+  const two = { ...day("08:00", "10:00", "10:12", "12:00"), arrival2: at("14:00"), breakOut2: at("16:30"), breakIn2: at("16:20"), departure2: at("18:00") };
+  assert.equal(computeDay(two, {}, S, date).breakMinutes, 12);
+  assert.equal(hasInvalidBreakTimes(two), true);
+  // Vraie vacation de nuit : la pause à cheval sur minuit reste comptée.
+  const night = day("20:00", "23:45", "00:15", "04:00");
+  assert.deepEqual([computeDay(night, {}, S, date).breakMinutes, hasInvalidBreakTimes(night)], [30, false]);
+  assert.equal(computeDay(day("20:00", "00:30", "00:50", "04:00"), {}, S, date).breakMinutes, 20);
+});
+
+test("Corriger : heures dans le désordre refusées, dans les deux blocs", () => {
+  const err = (o) => findTimeOrderError(Object.fromEntries(Object.entries(o).map(([k, v]) => [k, at(v)])));
+  const ok = { arrival: "08:00", breakOut: "10:15", breakIn: "10:30", departure: "13:00" };
+  assert.equal(err(ok), null);
+  assert.equal(err({ arrival: "08:00" }), null);
+  assert.equal(err({ arrival: "20:00", breakOut: "23:45", breakIn: "00:15", departure: "04:00" }), null);
+  assert.deepEqual(err({ ...ok, breakOut: "10:30", breakIn: "10:15" }), { key: "breakIn", before: "breakOut" });
+  assert.deepEqual(err({ ...ok, breakIn: "18:18" }), { key: "departure", before: "breakIn" });
+  assert.deepEqual(err({ ...ok, breakOut: "07:00" }), { key: "breakOut", before: "arrival" });
+  const second = { arrival2: "14:00", breakOut2: "16:00", breakIn2: "16:10", departure2: "18:00" };
+  assert.equal(err({ ...ok, ...second }), null);
+  assert.deepEqual(err({ ...ok, ...second, breakIn2: "15:50" }), { key: "breakIn2", before: "breakOut2" });
+  assert.deepEqual(err({ ...ok, ...second, arrival2: "12:30" }), { key: "arrival2", before: "departure" });
 });

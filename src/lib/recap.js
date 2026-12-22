@@ -1,7 +1,7 @@
 // ============================================================
 // recap.js — Agrégation hebdo & mensuelle à partir des jours.
 // ============================================================
-import { weekKey, classifyWeek, countedMinutes } from "./timeLogic.js";
+import { weekKey, classifyWeek, countedMinutes, hasInvalidBreakTimes } from "./timeLogic.js";
 import { ledgerState, planSettings } from "./planLogic.js";
 
 /** Toutes les dates "YYYY-MM-DD" d'un mois (year, month 1-12). */
@@ -140,6 +140,7 @@ const ESTIMATE_OFFSETS = [2, -2, 3, -4, 5, -3, 4, -5];
  * en base et reste séparée de la pause prise (breakTaken) ; elle doit toujours
  * être signalée comme estimée à l'écran et à l'impression (jours listés au-dessus des signatures).
  * Un jour avec une pause réelle ou déclarée, même sur un seul bloc, n'est jamais estimé.
+ * Un jour aux heures de pause incohérentes non plus : il reste à régulariser tant qu'il n'est pas corrigé.
  * Une journée d'au moins 6 h n'est jamais estimée sous le minimum légal (20 min).
  * @param items [{ day, ledger }] d'un salarié, triés par date
  */
@@ -149,7 +150,7 @@ export function estimateMissingBreaks(items, settings) {
   const rows = items
     .filter(({ day, ledger }) => {
       const p = pauseOfDay(day, ledger);
-      return p.breakPending && p.breakExpected > 0 && !day.breakMinutes;
+      return p.breakPending && p.breakExpected > 0 && !day.breakMinutes && !hasInvalidBreakTimes(day);
     })
     .map(({ day, ledger }, i) => {
       const expected = ledger.expectedBreakMinutes;
