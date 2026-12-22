@@ -154,6 +154,7 @@ const MONTHS = ["Janvier", "Février", "Mars", "Avril", "Mai", "Juin", "Juillet"
 function RecapSheet({ emp, weeks, totals, year, month, sites = [] }) {
   const siteName = (id) => sites.find((s) => s.id === id)?.name || "—";
   const homeSite = emp.siteId;
+  const estimatedDays = weeks.flatMap((w) => w.rows).filter((r) => r.breakEstimated != null).map((r) => Number(r.date.slice(8)));
   return (
     <div className="print-sheet" style={{
       background: "var(--ink-2)", border: "1px solid var(--line)", borderRadius: 14,
@@ -198,7 +199,7 @@ function RecapSheet({ emp, weeks, totals, year, month, sites = [] }) {
               );})}
               <tr style={{ fontWeight: 600 }}>
                 <td style={cell} colSpan={4}>Total semaine</td>
-                <td style={cell}>{w.breakExpected || w.breakTaken ? `${minutesToHHhMM(w.breakTaken + w.breakEstimated)}${w.breakEstimated ? "*" : ""} / ${minutesToHHhMM(w.breakExpected)}` : "—"}</td>
+                <td style={cell}>{w.breakExpected || w.breakTaken ? `${minutesToHHhMM(w.breakTaken + w.breakEstimated)} / ${minutesToHHhMM(w.breakExpected)}` : "—"}</td>
                 <td style={cell}>{minutesToHHhMM(w.workedMinutes)}</td>
                 <td style={cell}>
                   {w.overtimeMinutes > 0
@@ -214,15 +215,15 @@ function RecapSheet({ emp, weeks, totals, year, month, sites = [] }) {
       <div style={{ fontSize: 12, color: "var(--text-faint)", marginBottom: 8 }}>⚑ = pointage dans un magasin autre que le magasin de rattachement</div>
       {totals.breakEstimated > 0 && (
         <div style={{ fontSize: 12, color: "var(--text-dim)", marginBottom: 8 }}>
-          * Pause estimée, non pointée : durée calculée automatiquement autour de la pause attendue, aucune pause n'ayant été enregistrée ce jour-là.
+          Pauses non pointées, estimées automatiquement autour de la pause attendue, les jours suivants : {estimatedDays.join(", ")} {MONTHS[month - 1].toLowerCase()}.
         </div>
       )}
       <div style={{ marginTop: 8, padding: "12px 0", borderTop: "2px solid var(--line)", display: "flex", gap: 24, flexWrap: "wrap", fontSize: 14 }}>
         <Total label="Total heures de présence" value={minutesToHHhMM(totals.workedMinutes)} />
         <Total label={totals.overtimeType === "complementary" ? "H. complémentaires" : "H. supplémentaires"} value={minutesToHHhMM(totals.overtimeMinutes)} />
         <Total label="Absences" value={String(totals.absences)} />
-        <Total label="Pauses prises / attendues (3 min/h = 5 %)" value={`${minutesToHHhMM(totals.breakTaken + totals.breakEstimated)}${totals.breakEstimated ? "*" : ""} / ${minutesToHHhMM(totals.breakExpected)}${totals.breakPending ? ` · ${totals.breakPending} j à régulariser` : ""}`}
-          detail={totals.breakEstimated > 0 ? `* dont ${minutesToHHhMM(totals.breakEstimated)} estimées` : null} />
+        <Total label="Pauses prises / attendues (3 min/h = 5 %)" value={`${minutesToHHhMM(totals.breakTaken + totals.breakEstimated)} / ${minutesToHHhMM(totals.breakExpected)}${totals.breakPending ? ` · ${totals.breakPending} j à régulariser` : ""}`}
+          detail={totals.breakEstimated > 0 ? `dont ${minutesToHHhMM(totals.breakEstimated)} estimées, non pointées` : null} />
       </div>
 
       <div style={{ marginTop: 30, display: "flex", justifyContent: "space-between", gap: 40 }}>
@@ -247,7 +248,7 @@ function Sign({ label }) {
 function pauseText(r) {
   if (r.offPlan) return r.breakTaken != null ? `${r.breakTaken} min · hors planning` : "hors planning";
   const exp = r.breakExpected != null ? `${r.breakExpected} min` : "—";
-  if (r.breakEstimated != null) return `${r.breakEstimated} min* / ${exp}`;
+  if (r.breakEstimated != null) return `${r.breakEstimated} min / ${exp}`;
   if (r.breakPending) return `à régulariser / ${exp}`;
   if (r.breakTaken == null && r.breakExpected == null) return "—";
   return `${r.breakTaken != null ? `${r.breakTaken} min` : "—"} / ${exp}`;
