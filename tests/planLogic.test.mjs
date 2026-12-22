@@ -287,3 +287,42 @@ test("jour pointé alors que le planning prévoit repos : « hors planning », r
   // un vrai jour planifié sans déclaration reste à régulariser
   assert.equal(isPendingRow({ hasPlanning: true, plannedWorkMinutes: 360, state: "declaration-missing" }), true);
 });
+
+test("journée coupée : pause saisie dans le 2e bloc (08:30-12:30 + 13:34-16:35)", async () => {
+  const { blockPauses } = await import("../src/lib/planLogic.js");
+  const p = plan(worked("08:30", "12:30"), worked("13:30", "16:30"));
+  const base = { arrival: at("08:30"), breakOut: at("10:05"), breakIn: at("10:27"), departure: at("12:30"), arrival2: at("13:34"), departure2: at("16:35") };
+  const run = (day, declaration = null) => computePlanDay({ planning: p, day, declaration, emp: {}, settings: S, date });
+  // Rien d'enregistré dans le 2e bloc : l'attendue (9 min) est affichée, jamais comptée comme prise.
+  const before = computeDay(base, {}, S, date);
+  assert.deepEqual([before.spanMinutes, before.breakMinutes, before.workedMinutes], [421, 22, 399]);
+  assert.deepEqual(blockPauses(base, p, S), [{ taken: 22, source: "times", expected: 12 }, { taken: null, source: null, expected: 9 }]);
+  assert.equal(run(base).state, "declaration-missing");
+  // Pause 15:00-15:10 saisie : Présence inchangée, Pause 32 min, Travaillé 6h29, jour compté.
+  const day = { ...base, breakOut2: at("15:00"), breakIn2: at("15:10") };
+  const m = computeDay(day, {}, S, date);
+  assert.deepEqual([m.spanMinutes, m.breakMinutes, m.workedMinutes], [421, 32, 389]);
+  const r = run(day);
+  assert.deepEqual([r.state, r.declaredBreakMinutes, r.expectedBreakMinutes, r.extraBreakMinutes], ["counted", 32, 21, 11]);
+  // Les heures remplacent la déclaration du même bloc : pas de double déduction.
+  assert.equal(computeDay({ ...day, breakDecl1: 12, breakDecl2: 9 }, {}, S, date).breakMinutes, 32);
+  assert.equal(computeDay({ ...base, breakDecl1: 12, breakDecl2: 9 }, {}, S, date).breakMinutes, 31);
+  // Déclaration faite à la tablette pour le 2e bloc seulement : 22 + 9.
+  const d2 = { status: "pending", declaredMinutes: null, block2: { status: "taken", declaredMinutes: 9, expectedMinutesAtDeclaration: 9 } };
+  assert.equal(run(base, d2).declaredBreakMinutes, 31);
+  // Sans planning : attendue calculée sur la durée réelle du bloc. Journée simple : rien à afficher.
+  assert.equal(blockPauses(base, null, S)[1].expected, 10);
+  assert.equal(blockPauses({ arrival: at("08:30"), departure: at("12:30") }, p, S), null);
+});
+
+test("journée coupée : une régularisation couvre toute la journée", () => {
+  const p = plan(worked("08:30", "12:30"), worked("13:30", "16:30"));
+  const day = { arrival: at("08:30"), departure: at("12:30"), arrival2: at("13:34"), departure2: at("16:35") };
+  const reg = { status: "partial", declaredMinutes: 15, expectedMinutesAtDeclaration: 21, source: "regularisation" };
+  const run = (d) => computePlanDay({ planning: p, day: d, declaration: reg, emp: {}, settings: S, date });
+  assert.deepEqual([run(day).state, run(day).declaredBreakMinutes, run(day).missingBreakMinutes], ["counted", 15, 6]);
+  // Heures d'un seul bloc : la régularisation reste ; heures des deux blocs : elles la remplacent.
+  const b1 = { ...day, breakOut: at("10:05"), breakIn: at("10:27") };
+  assert.equal(run(b1).declaredBreakMinutes, 15);
+  assert.equal(run({ ...b1, breakOut2: at("15:00"), breakIn2: at("15:10") }).declaredBreakMinutes, 32);
+});

@@ -154,7 +154,8 @@ function mergeDays(list) {
   return {
     arrival: min("arrival"), departure: max("departure"), breakOut: withBreak?.breakOut || null, breakIn: withBreak?.breakIn || null,
     // Journée coupée (2e bloc) : on garde ses heures et les pauses déclarées de chaque bloc.
-    ...(split ? { arrival2: split.arrival2, departure2: split.departure2 || null, breakDecl1: split.breakDecl1 ?? null, breakDecl2: split.breakDecl2 ?? null } : {}),
+    ...(split ? { arrival2: split.arrival2, departure2: split.departure2 || null,
+      breakOut2: split.breakOut2 || null, breakIn2: split.breakIn2 || null, breakDecl1: split.breakDecl1 ?? null, breakDecl2: split.breakDecl2 ?? null } : {}),
   };
 }
 

@@ -251,7 +251,7 @@ export async function setDayTimes(empId, date, times, editedBy) {
   if (!emp) throw new Error("Salarié introuvable");
   const siteId = emp.siteId || "main";
   const patch = {};
-  for (const k of ["arrival", "breakOut", "breakIn", "departure", "arrival2", "departure2"]) {
+  for (const k of ["arrival", "breakOut", "breakIn", "departure", "arrival2", "breakOut2", "breakIn2", "departure2"]) {
     if (!(k in times)) continue; // anciens appelants : pas de 2e bloc
     const v = times[k];
     patch[k] = v ? hhmmToDate(date, v).getTime() : null;
@@ -348,6 +348,7 @@ export async function recomputeDayDoc(siteId, empId, date, empPreloaded = null) 
       arrival: cur.arrival || null, breakOut: cur.breakOut || null,
       breakIn: cur.breakIn || null, departure: cur.departure || null,
       arrival2: cur.arrival2 || null, departure2: cur.departure2 || null,
+      breakOut2: cur.breakOut2 || null, breakIn2: cur.breakIn2 || null,
       breakDecl1: cur.breakDecl1 ?? null, breakDecl2: cur.breakDecl2 ?? null,
     };
     const m = computeDay(coupureAsBlocks(times, planning, settings), emp, settings, date);
