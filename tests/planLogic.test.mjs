@@ -4,7 +4,7 @@ import assert from "node:assert/strict";
 import {
   expectedBreakMinutes, expectedBreakForPlanning, longestContinuousMinutes, periodState, planningStatus, hasPlanning, plannedWorkMinutes, computePlanDay,
   computeBalance, paginateRows, mondayOf, weeksOfMonth, contractMonthMinutes, DEFAULT_PLAN_SETTINGS,
-  repeatEnd, repeatWeekPlans, daysBetween,
+  addDays, isoWeeksOfMonth, modelDateFor, repeatMonthPlans, employeesWithFullMonth, monthRange, addMonths, monthLabel,
 } from "../src/lib/planLogic.js";
 import { computeDay, countedMinutes } from "../src/lib/timeLogic.js";
 import { staffForRole } from "../src/lib/staff.js";
@@ -329,33 +329,43 @@ test("journée coupée : une régularisation couvre toute la journée", () => {
   assert.equal(run({ ...b1, breakOut2: at("15:00"), breakIn2: at("15:10") }).declaredBreakMinutes, 32);
 });
 
-test("dupliquer sur plusieurs mois : semaines entières, passage d'année, changements d'heure", () => {
-  // 28/12/2026 = lundi. 1 mois = 5 semaines, 1 an = 52 semaines ; la fin est toujours un dimanche.
-  assert.equal(repeatEnd("2026-12-28", 1), "2027-01-31");
-  assert.equal(repeatEnd("2026-12-28", 3), "2027-03-28");
-  assert.equal(repeatEnd("2026-12-28", 12), "2027-12-26");
-  assert.equal(daysBetween("2026-12-28", "2027-12-26"), 364);
-  assert.equal(daysBetween("2026-12-28", "2026-12-28"), 1);
-  assert.equal(daysBetween("2026-12-28", "2026-12-27"), 0);
-  assert.equal(daysBetween("2026-12-28", ""), 0);
-
-  const off = { state: "off" };
-  const source = [
-    { employeeId: "a", date: "2026-12-21", morning: worked("08:00", "13:00"), evening: off },  // lundi
-    { employeeId: "a", date: "2026-12-27", morning: off, evening: off },                       // dimanche : repos
-    { employeeId: "a", date: "2026-12-23", morning: null, evening: null },                     // mercredi : à planifier
-    { employeeId: "b", date: "2026-12-22", morning: null, evening: worked("14:00", "19:00") }, // mardi
-    { employeeId: "z", date: "2026-12-21", morning: worked("08:00", "13:00"), evening: off },  // salarié non demandé
-  ];
-  const out = repeatWeekPlans(source, [{ id: "a", siteId: "s1" }, { id: "b", siteId: "s2" }], "2026-12-28", "2027-12-26");
-  assert.equal(out.length, 52 * 3); // a : lundi + dimanche ; b : mardi
-  assert.deepEqual(out[0], { siteId: "s1", employeeId: "a", date: "2026-12-28", morning: worked("08:00", "13:00"), evening: off });
+test("dupliquer un mois : même jour de la semaine, semaine de même rang, toujours dans le mois modèle", () => {
+  assert.equal(addMonths("2026-12", 1), "2027-01");
+  assert.equal(addMonths("2027-01", -1), "2026-12");
+  assert.equal(monthRange("2028-02").to, "2028-02-29"); // année bissextile
+  assert.equal(monthLabel("2026-12"), "décembre 2026");
+  assert.deepEqual(isoWeeksOfMonth("2027-02"), ["2027-02-01", "2027-02-08", "2027-02-15", "2027-02-22"]);
+  assert.deepEqual(isoWeeksOfMonth("2026-12"), ["2026-11-30", "2026-12-07", "2026-12-14", "2026-12-21", "2026-12-28"]);
+  // Février (4 semaines) -> mars : 2e mardi -> 2e mardi. Avril (5 semaines) : la 5e reprend la 1re.
+  assert.equal(modelDateFor("2027-03-09", "2027-02"), "2027-02-09");
+  assert.equal(modelDateFor("2027-04-27", "2027-02"), "2027-02-02");
+  // Décembre 2026 -> vendredi 1er janvier 2027 : semaine 5 du modèle, son vendredi est hors du mois, donc vendredi 25.
+  assert.equal(modelDateFor("2027-01-01", "2026-12"), "2026-12-25");
   const dow = (d) => new Date(d + "T12:00:00").getDay();
-  assert.ok(out.filter((p) => p.employeeId === "a" && p.morning.state === "worked").every((p) => dow(p.date) === 1));
-  assert.ok(out.filter((p) => p.employeeId === "b").every((p) => dow(p.date) === 2 && p.morning === null && p.siteId === "s2"));
-  assert.equal(new Set(out.map((p) => p.employeeId + p.date)).size, out.length); // aucun doublon
-  // Date de fin en milieu de semaine : on s'arrête au jour choisi.
-  assert.deepEqual(repeatWeekPlans(source, [{ id: "a" }], "2026-12-28", "2027-01-04").map((p) => p.date), ["2026-12-28", "2027-01-03", "2027-01-04"]);
+  for (const model of ["2026-12", "2027-01", "2027-02", "2027-04", "2028-02"]) {
+    const { from, to } = monthRange(model);
+    // Sur 3 ans : même jour de la semaine, et le modèle ne sort jamais de son mois.
+    for (let d = "2027-01-01"; d <= "2029-12-31"; d = addDays(d, 1)) {
+      const s = modelDateFor(d, model);
+      assert.equal(dow(s), dow(d)); assert.ok(s >= from && s <= to, `${d} -> ${s}`);
+    }
+    // Dans le mois modèle lui-même, une semaine de ce mois se recopie à l'identique.
+    for (const w of isoWeeksOfMonth(model)) for (let i = 0; i < 7; i++) { const d = addDays(w, i); if (d >= from && d <= to) assert.equal(modelDateFor(d, model), d); }
+  }
+
+  // Semaines alternées A / B en février -> mars : A, B, A, B dans le même ordre, jamais mélangées dans une semaine.
+  const src = [];
+  for (let i = 0; i < 28; i++) { const d = addDays("2027-02-01", i); if (dow(d) !== 0) src.push({ employeeId: "a", date: d, morning: Math.floor(i / 7) % 2 ? worked("14:00", "19:00") : worked("08:00", "13:00"), evening: { state: "off" } }); }
+  src.push({ employeeId: "z", date: "2027-02-01", morning: worked("08:00", "13:00"), evening: null }); // salarié non demandé
+  const out = repeatMonthPlans(src, [{ id: "a", siteId: "s1" }], "2027-02", "2027-03-01", "2027-03-31");
+  assert.equal(out.length, 27); // 31 jours moins 4 dimanches « à planifier » (non copiés)
+  const start = Object.fromEntries(out.map((p) => [p.date, p.morning.start]));
+  assert.deepEqual(["2027-03-01", "2027-03-06", "2027-03-08", "2027-03-15", "2027-03-22"].map((d) => start[d]), ["08:00", "08:00", "14:00", "08:00", "14:00"]);
+  assert.deepEqual(out[0], { siteId: "s1", employeeId: "a", date: "2027-03-01", morning: worked("08:00", "13:00"), evening: { state: "off" } });
+
+  // Mois rempli = chaque semaine a au moins un jour décidé.
+  assert.deepEqual(employeesWithFullMonth(src, "2027-02"), ["a"]);
+  assert.deepEqual(employeesWithFullMonth(src.filter((p) => p.date < "2027-02-22"), "2027-02"), []);
 });
 
 test("fiche « Directeur » : visible par l'admin seulement, la fiche nominative reste visible par tous", () => {

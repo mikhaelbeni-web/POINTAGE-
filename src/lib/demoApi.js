@@ -4,7 +4,7 @@
 // Sert à la page de démonstration (/demo) : aucune connexion à Firebase, aucune donnée
 // réelle touchée. Les calculs sont ceux de planLogic.js et timeLogic.js (les vrais).
 // ============================================================
-import { computePlanDay, coupureAsBlocks, hasPlanning, addDays, mondayOf, planSettings, repeatWeekPlans, daysBetween, DEFAULT_PLAN_SETTINGS } from "./planLogic";
+import { computePlanDay, coupureAsBlocks, hasPlanning, addDays, mondayOf, planSettings, repeatMonthPlans, monthRange, DEFAULT_PLAN_SETTINGS } from "./planLogic";
 import { computeDay, DEFAULT_SETTINGS } from "./timeLogic";
 
 export const DEMO_SITES = [
@@ -99,7 +99,7 @@ export function createDemoApi(todayStr) {
       const emit = () => cb(Object.entries(state.plans).filter(([id]) => inRange(id, from, to)).map(([id, p]) => ({ id, ...p })));
       listeners.add(emit); setTimeout(emit, 0); return () => listeners.delete(emit);
     },
-    getPlannings: async (from, to) => Object.entries(state.plans).filter(([id]) => inRange(id, from, to)).map(([id, p]) => ({ id, ...p })),
+    getPlannings: async (from, to, empIds = null) => Object.entries(state.plans).filter(([id, p]) => inRange(id, from, to) && (!empIds || empIds.includes(p.employeeId))).map(([id, p]) => ({ id, ...p })),
     async savePlannings(list, by, onProgress, repeat = null) {
       let changed = 0;
       for (const p of list) {
@@ -114,19 +114,20 @@ export function createDemoApi(todayStr) {
       }
       notify(); return { changed, recomputed: changed };
     },
-    async repeatWeek({ source, start, end, employees, keep = true, by, onProgress, shouldStop }) {
-      const model = (await this.getPlannings(source, addDays(source, 6))).filter((p) => hasPlanning(p));
+    async repeatMonth({ month, targets, employees, keep = true, by, onProgress, shouldStop }) {
+      const src = monthRange(month);
+      const model = (await this.getPlannings(src.from, src.to)).filter((p) => hasPlanning(p));
       const staff = employees.filter((e) => model.some((p) => p.employeeId === e.id));
       const out = { changed: 0, kept: 0, employees: staff.length, stopped: false };
-      const repeat = { id: `${source}_${Date.now()}`, source, start, end };
-      for (let from = start; staff.length && from <= end; from = addDays(from, 7)) {
+      const repeat = { id: `${month}_${Date.now()}`, month, first: targets[0], last: targets[targets.length - 1], count: targets.length };
+      for (let i = 0; staff.length && i < targets.length; i++) {
         if (shouldStop && shouldStop()) { out.stopped = true; break; }
-        const to = addDays(from, 6) < end ? addDays(from, 6) : end;
-        const all = repeatWeekPlans(model, staff, from, to);
+        onProgress && onProgress(i / targets.length, targets[i]);
+        const { from, to } = monthRange(targets[i]);
+        const all = repeatMonthPlans(model, staff, month, from, to);
         const list = all.filter((p) => !(keep && hasPlanning(state.plans[key(p.employeeId, p.date)])));
         out.kept += all.length - list.length;
         out.changed += (await this.savePlannings(list, by, null, repeat)).changed;
-        onProgress && onProgress(daysBetween(start, to), daysBetween(start, end));
         await delay();
       }
       return out;

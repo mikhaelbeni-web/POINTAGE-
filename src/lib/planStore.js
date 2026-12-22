@@ -21,7 +21,7 @@
 // ============================================================
 import { getDoc, queryDocs, setDoc, watchQuery, serverTimestamp, runTransaction, writeBatch, newId, toMs } from "./db";
 import { getSettings, saveSettings, recomputeDayDoc } from "./store";
-import { computePlanDay, hasPlanning, repeatWeekPlans, addDays, dateToStr, daysBetween } from "./planLogic";
+import { computePlanDay, hasPlanning, repeatMonthPlans, monthRange, addDays, dateToStr } from "./planLogic";
 
 export const dayKey = (empId, date) => `${empId}_${date}`;
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
@@ -39,6 +39,11 @@ export function watchPlanningsDate(date, cb) {
 /** Plannings d'une plage de dates (écran administration). Filtre par date seulement : index automatique. */
 export function watchPlanningsRange(from, to, cb) {
   return watchQuery("plannings", [["date", ">=", from], ["date", "<=", to]], cb);
+}
+
+/** Plannings d'une plage de dates ; empIds (facultatif) limite la lecture à ces salariés. */
+async function getPlannings(from, to, empIds = null) {
+  return queryDocs("plannings", [...(empIds ? [["employeeId", "in", empIds]] : []), ["date", ">=", from], ["date", "<=", to]]);
 }
 
 export async function getLedgerRows(empId) {
@@ -121,32 +126,38 @@ async function recomputeChanged(changed, by, onProgress) {
 const REPEAT_ROWS = 1000; // jours lus et écrits par étape
 const REPEAT_OPS = 300;   // opérations par écriture groupée (même taille que savePlannings ; délai maximum de la base : 3 s)
 /**
- * Recopie la semaine modèle (lundi source) du jour start au jour end, pour plusieurs mois.
+ * Recopie un mois modèle ("2026-12") sur d'autres mois (targets, liste triée).
  * keep = true : les jours déjà remplis sont gardés ; false : ils sont remplacés (ancien planning dans l'historique).
- * Avance par étapes de quelques semaines : une interruption laisse des semaines complètes, et relancer
- * la même duplication reprend où elle s'est arrêtée.
+ * Avance par étapes : relancer la même duplication après une interruption reprend où elle s'est arrêtée.
  * Un jour futur jamais calculé n'a pas de ligne de compteur : elle est créée au premier pointage. Sans cela,
  * une année de plannings ajouterait des centaines de lignes vides par salarié, relues à chaque tableau de bord.
  */
-export async function repeatWeek({ source, start, end, employees, keep = true, by, onProgress, shouldStop }) {
-  const inRange = (ids, from, to) => [["employeeId", "in", ids], ["date", ">=", from], ["date", "<=", to]];
-  const model = await queryDocs("plannings", inRange(employees.map((e) => e.id), source, addDays(source, 6)));
-  const withModel = new Set(model.filter(hasPlanning).map((p) => p.employeeId));
+export async function repeatMonth({ month, targets, employees, keep = true, by, onProgress, shouldStop }) {
+  const src = monthRange(month);
+  const model = (await getPlannings(src.from, src.to, employees.map((e) => e.id))).filter(hasPlanning);
+  const withModel = new Set(model.map((p) => p.employeeId));
   const staff = employees.filter((e) => withModel.has(e.id));
   const ids = staff.map((e) => e.id);
   const out = { changed: 0, kept: 0, employees: staff.length, stopped: false };
   if (!staff.length) return out;
-  const repeat = { id: newId(), source, start, end };
-  const total = daysBetween(start, end), today = dateToStr(new Date());
-  const step = 7 * Math.min(4, Math.max(1, Math.floor(REPEAT_ROWS / (7 * staff.length))));
-  for (let from = start; from <= end; from = addDays(from, step)) {
+  const repeat = { id: newId(), month, first: targets[0], last: targets[targets.length - 1], count: targets.length };
+  const today = dateToStr(new Date());
+  const step = Math.min(31, Math.max(7, Math.floor(REPEAT_ROWS / staff.length)));
+  const steps = targets.flatMap((ym) => {
+    const { from, to } = monthRange(ym), list = [];
+    for (let d = from; d <= to; d = addDays(d, step)) { const last = addDays(d, step - 1); list.push([d, last < to ? last : to]); }
+    return list;
+  });
+  for (let i = 0; i < steps.length; i++) {
     if (shouldStop && shouldStop()) { out.stopped = true; break; }
-    const last = addDays(from, step - 1), to = last < end ? last : end;
-    const [existing, ledger] = await Promise.all(["plannings", "pauseLedger"].map((c) => queryDocs(c, inRange(ids, from, to))));
+    const [from, to] = steps[i];
+    onProgress && onProgress(i / steps.length, from.slice(0, 7));
+    const [existing, ledger] = await Promise.all([getPlannings(from, to, ids),
+      queryDocs("pauseLedger", [["employeeId", "in", ids], ["date", ">=", from], ["date", "<=", to]])]);
     const before = new Map(existing.map((p) => [p.id, p])), computed = new Set(ledger.map((l) => l.id));
     const toRecompute = [];
     let batch = writeBatch(), changed = 0;
-    for (const p of repeatWeekPlans(model, staff, from, to)) {
+    for (const p of repeatMonthPlans(model, staff, month, from, to)) {
       const old = before.get(dayKey(p.employeeId, p.date)) || null;
       if (keep && hasPlanning(old)) { out.kept++; continue; }
       const w = planningWrite(batch, p, old, by, repeat);
@@ -158,7 +169,6 @@ export async function repeatWeek({ source, start, end, employees, keep = true, b
     await batch.commit();
     out.changed += changed;
     await recomputeChanged(toRecompute, by);
-    onProgress && onProgress(daysBetween(start, to), total);
   }
   return out;
 }
@@ -347,11 +357,9 @@ export const realApi = {
   getSettings,
   async saveSettings(patch) { await saveSettings(patch); invalidatePlanSettings(); },
   watchPlannings: watchPlanningsRange,
-  async getPlannings(from, to) {
-    return queryDocs("plannings", [["date", ">=", from], ["date", "<=", to]]);
-  },
+  getPlannings,
   savePlannings,
-  repeatWeek,
+  repeatMonth,
   async getDaysRange(from, to) {
     return queryDocs("days", [["date", ">=", from], ["date", "<=", to]]);
   },

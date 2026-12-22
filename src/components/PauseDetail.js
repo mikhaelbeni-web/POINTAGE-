@@ -1,10 +1,9 @@
 "use client";
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { inp, btnPrimary, btnGhost, Modal } from "./PlanUi";
-import { computeBalance, fmtMin, periodState, hasPlanning, strToDate, ledgerState, isPendingRow } from "../lib/planLogic";
+import { computeBalance, fmtMin, periodState, hasPlanning, strToDate, ledgerState, isPendingRow, monthLabel } from "../lib/planLogic";
 
 const btn = btnGhost;
-const frDate = (s) => strToDate(s).toLocaleDateString("fr-FR");
 export const signed = (m) => (m == null ? "—" : m === 0 ? "0 min" : `${m > 0 ? "+" : "−"}${fmtMin(Math.abs(m))}`);
 const planText = (p) => {
   if (!p || !hasPlanning(p)) return "Pas de planning";
@@ -42,7 +41,7 @@ export default function PauseDetail({ emp, api, settings, canEdit, managerName, 
 
   const bal = useMemo(() => computeBalance(rows || [], settings), [rows, settings]);
   const pending = (rows || []).filter(isPendingRow);
-  // Une duplication sur plusieurs mois tient sur une ligne, sinon elle noierait les autres modifications.
+  // Une duplication de mois tient sur une ligne, sinon elle noierait les autres modifications.
   const planLines = useMemo(() => {
     const groups = new Map();
     planHist.forEach((h) => { const k = h.repeat?.id || h.id; if (groups.has(k)) groups.get(k).days++; else groups.set(k, { ...h, days: 1 }); });
@@ -108,7 +107,7 @@ export default function PauseDetail({ emp, api, settings, canEdit, managerName, 
             {planHist.length === 0 && <div style={{ color: "var(--text-faint)" }}>Aucune modification enregistrée.</div>}
             {planLines.map((h) => (h.repeat ? (
               <div key={h.id} style={{ padding: "5px 0", borderTop: "1px solid var(--line)" }}>
-                <b>Semaine du {frDate(h.repeat.source)} dupliquée</b> du {frDate(h.repeat.start)} au {frDate(h.repeat.end)} · le {new Date(h.atMs).toLocaleString("fr-FR")}{h.by ? ` par ${h.by}` : ""} : {h.days} jour(s) rempli(s)
+                <b>Mois de {monthLabel(h.repeat.month)} dupliqué</b> sur {h.repeat.count} mois ({monthLabel(h.repeat.first)}{h.repeat.count > 1 ? ` à ${monthLabel(h.repeat.last)}` : ""}) · le {new Date(h.atMs).toLocaleString("fr-FR")}{h.by ? ` par ${h.by}` : ""} : {h.days} jour(s) rempli(s)
               </div>
             ) : (
               <div key={h.id} style={{ padding: "5px 0", borderTop: "1px solid var(--line)" }}>
