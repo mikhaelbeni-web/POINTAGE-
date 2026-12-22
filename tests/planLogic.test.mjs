@@ -270,7 +270,8 @@ test("journée coupée saisie en Départ pause / Retour pause : la coupure n'est
   assert.deepEqual([rec.totals.workedMinutes, rec.totals.breakTaken, rec.totals.breakExpected, rec.totals.breakPending], [480, 20, 24, 0]);
   const rec2 = buildMonthlyRecap({ contractType: "full", weeklyContractMinutes: 2205 }, S, [day], [],
     2026, 10, [{ date, hasPlanning: true, expectedBreakMinutes: 24, declaredBreakMinutes: null, counted: false, state: "declaration-missing" }]);
-  assert.deepEqual([rec2.totals.breakTaken, rec2.totals.breakExpected, rec2.totals.breakPending], [0, 24, 1]);
+  // Rien d'enregistré : la pause est estimée, à part, et jamais comptée comme prise.
+  assert.deepEqual([rec2.totals.breakTaken, rec2.totals.breakEstimated, rec2.totals.breakExpected, rec2.totals.breakPending], [0, 24, 24, 0]);
 });
 
 test("jour pointé alors que le planning prévoit repos : « hors planning », rien à régulariser", async () => {
@@ -398,4 +399,59 @@ test("journée normale : les heures de pause réelles comptent comme pause prise
     assert.equal(run(null, { ...day, breakIn }).state, "declaration-missing");
     assert.equal(run({ status: "taken" }, { ...day, breakIn }).declaredBreakMinutes, 20);
   }
+});
+
+test("pauses estimées : variables, total égal à l'attendu, jamais mélangées aux pauses réelles", async () => {
+  const { buildMonthlyRecap } = await import("../src/lib/recap.js");
+  const emp = { contractType: "full", weeklyContractMinutes: 2205 };
+  const dates = (n) => Array.from({ length: n }, (_, i) => `2026-10-${String(i + 1).padStart(2, "0")}`);
+  const recap = (list, leaves = []) => {
+    const days = [], ledger = [];
+    for (const { d, start = "08:00", end = "17:00", brk = null, declaration = null, open = false } of list) {
+      const raw = { arrival: at(start, d), departure: open ? null : at(end, d), breakOut: brk ? at(brk[0], d) : null, breakIn: brk ? at(brk[1], d) : null };
+      const off = { state: "off" };
+      days.push({ date: d, status: "present", ...raw, ...computeDay(raw, {}, S, d) });
+      ledger.push(computePlanDay({ planning: plan(worked(start, end), off), day: raw, declaration, emp, settings: S, date: d }));
+    }
+    const r = buildMonthlyRecap(emp, S, days, leaves, 2026, 10, ledger);
+    return { totals: r.totals, row: Object.fromEntries(r.weeks.flatMap((w) => w.rows).map((x) => [x.date, x])) };
+  };
+  const est = (r, ds) => ds.map((d) => r.row[d].breakEstimated);
+
+  // 9 h par jour, 30 min attendues : +2, −2, +3, −4… et total exact quel que soit le nombre de jours.
+  for (let n = 1; n <= 31; n++) {
+    const r = recap(dates(n).map((d) => ({ d })));
+    assert.equal(r.totals.breakEstimated, 30 * n);
+    assert.equal(r.totals.breakTaken, 0);
+    assert.equal(r.totals.breakPending, 0);
+    est(r, dates(n)).forEach((m) => assert.ok(m >= 25 && m <= 35));
+  }
+  assert.deepEqual(est(recap(dates(8).map((d) => ({ d }))), dates(8)), [32, 28, 33, 26, 35, 27, 34, 25]);
+
+  // Pause réelle, déclarée, refusée, ou journée en cours : jamais remplacée par une estimation.
+  const [a, b, c, d, e] = dates(5);
+  const mixed = recap([{ d: a, brk: ["12:00", "12:17"] }, { d: b, declaration: { status: "none" } }, { d: c }, { d }, { d: e, open: true }]);
+  assert.deepEqual(est(mixed, [a, b, e]), [null, null, null]);
+  assert.deepEqual([mixed.row[a].breakTaken, mixed.row[b].breakTaken, mixed.row[c].breakTaken], [17, 0, null]);
+  assert.deepEqual([mixed.totals.breakTaken, mixed.totals.breakEstimated], [17, 60]);
+
+  // Départ validé « à régulariser » : estimé. Jour de congé : non.
+  const pending = recap([{ d: a, declaration: { status: "pending" } }, { d: b }], [{ startDate: b, endDate: b, type: "cp" }]);
+  assert.deepEqual(est(pending, [a, b]), [30, null]);
+
+  // Journées de 6 h (20 min attendues) : jamais sous le minimum légal, donc aucun écart possible.
+  assert.deepEqual(est(recap(dates(3).map((x) => ({ d: x, end: "14:00" }))), dates(3)), [20, 20, 20]);
+  // Matinées courtes (12 min attendues) : les écarts restent possibles, total exact.
+  const short = est(recap(dates(5).map((x) => ({ d: x, end: "12:00" }))), dates(5));
+  assert.equal(short.reduce((x, y) => x + y, 0), 60);
+  assert.ok(new Set(short).size > 1);
+});
+
+test("pauses estimées : journée coupée avec une pause réelle sur un seul bloc, non estimée", async () => {
+  const { estimateMissingBreaks } = await import("../src/lib/recap.js");
+  const p = plan(worked("09:00", "13:00"), worked("14:00", "18:00"));
+  const raw = { arrival: at("09:00"), departure: at("13:00"), arrival2: at("14:00"), departure2: at("18:00") };
+  const run = (day) => estimateMissingBreaks([{ day: { date, ...day, ...computeDay(day, {}, S, date) }, ledger: computePlanDay({ planning: p, day, declaration: null, emp: {}, settings: S, date }) }], S);
+  assert.deepEqual(run(raw), { [date]: 24 });
+  assert.deepEqual(run({ ...raw, breakOut: at("10:00"), breakIn: at("10:10") }), {});
 });
