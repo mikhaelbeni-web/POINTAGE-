@@ -137,7 +137,8 @@ const ESTIMATE_OFFSETS = [2, -2, 3, -4, 5, -3, 4, -5];
  * Pause ESTIMÉE des jours terminés sans aucune pause enregistrée : { date: minutes }.
  * Elle varie de quelques minutes autour de la pause attendue et le total des jours estimés est égal au
  * total attendu de ces jours. Ce n'est pas un pointage : elle est calculée à l'affichage, jamais écrite
- * en base et reste séparée de la pause prise (breakTaken) ; elle doit toujours être affichée comme « estimée, non pointée ».
+ * en base et reste séparée de la pause prise (breakTaken) ; elle doit toujours
+ * être signalée comme estimée à l'écran et à l'impression (« * » expliqué en bas de fiche).
  * Un jour avec une pause réelle ou déclarée, même sur un seul bloc, n'est jamais estimé.
  * Une journée d'au moins 6 h n'est jamais estimée sous le minimum légal (20 min).
  * @param items [{ day, ledger }] d'un salarié, triés par date
