@@ -132,11 +132,19 @@ export function pauseOfDay(d, l) {
 
 // Écarts (minutes) appliqués tour à tour à la pause attendue ; leur somme est nulle.
 const ESTIMATE_OFFSETS = [2, -2, 3, -4, 5, -3, 4, -5];
+const ESTIMATE_MAX_OFFSET = 5; // de part et d'autre de l'attendue, donc 10 min entre la plus courte et la plus longue
+
+/** Vrai si le jour i fait partie de 3 pauses de même durée à la suite. */
+function inTriple(rows, i) {
+  const v = (k) => (rows[k] ? rows[k].expected + rows[k].offset : null);
+  return [i - 2, i - 1, i].some((k) => v(k) != null && v(k) === v(k + 1) && v(k) === v(k + 2));
+}
 
 /**
  * Pause ESTIMÉE des jours terminés sans aucune pause enregistrée : { date: minutes }.
  * Elle varie de quelques minutes autour de la pause attendue et le total des jours estimés est égal au
- * total attendu de ces jours. Ce n'est pas un pointage : elle est calculée à l'affichage, jamais écrite
+ * total attendu de ces jours, sans 3 durées identiques à la suite. Seule exception au total exact : un mois
+ * de journées toutes au minimum légal, où varier sans descendre dessous ajoute quelques minutes. Ce n'est pas un pointage : elle est calculée à l'affichage, jamais écrite
  * en base et reste séparée de la pause prise (breakTaken) ; elle doit toujours
  * être signalée comme estimée à l'écran et à l'impression (jours listés au-dessus des signatures).
  * Un jour avec une pause réelle ou déclarée, même sur un seul bloc, n'est jamais estimé.
@@ -155,20 +163,41 @@ export function estimateMissingBreaks(items, settings) {
     .map(({ day, ledger }, i) => {
       const expected = ledger.expectedBreakMinutes;
       const legalDay = Math.max(ledger.plannedWorkMinutes || 0, ledger.actualWorkMinutes || 0) >= threshold;
-      const lowest = legalDay ? Math.min(0, legalMinutes - expected) : -Math.floor(expected / 2);
+      const lowest = legalDay ? Math.max(-ESTIMATE_MAX_OFFSET, Math.min(0, legalMinutes - expected)) : -Math.min(ESTIMATE_MAX_OFFSET, Math.floor(expected / 2));
       const offset = Math.max(lowest, ESTIMATE_OFFSETS[i % ESTIMATE_OFFSETS.length]);
-      return { date: day.date, expected, offset };
+      return { date: day.date, expected, lowest, offset };
     });
 
-  // Ramène la somme des écarts à zéro, une minute à la fois, en partant de la fin du mois.
-  // En excès, on réduit d'abord les écarts positifs ; en défaut, les négatifs.
+  // Des jours de durées attendues différentes peuvent tomber sur la même estimation : on décale celui qui fait 3 à la suite.
+  rows.forEach((r, i) => {
+    const start = r.offset;
+    for (const d of [1, -1, 2, -2, 3, -3]) {
+      if (!inTriple(rows, i)) return;
+      const next = start + d;
+      if (next >= r.lowest && next <= ESTIMATE_MAX_OFFSET) r.offset = next;
+    }
+  });
+
+  // Ramène la somme des écarts à zéro, une minute à la fois, en partant de la fin du mois. On réduit d'abord
+  // les écarts existants, puis on en crée de nouveaux si besoin, sans jamais former 3 durées identiques.
   let excess = rows.reduce((sum, r) => sum + r.offset, 0);
-  while (excess !== 0) {
-    const step = excess > 0 ? -1 : 1;
-    for (let i = rows.length - 1; i >= 0 && excess !== 0; i--) {
-      if (rows[i].offset * step >= 0) continue;
-      rows[i].offset += step;
-      excess += step;
+  const move = (r, i, step) => {
+    const next = r.offset + step;
+    if (next < r.lowest || next > ESTIMATE_MAX_OFFSET) return false;
+    r.offset = next;
+    if (inTriple(rows, i)) { r.offset -= step; return false; }
+    excess += step;
+    return true;
+  };
+  for (const onlyReduce of [true, false]) {
+    let moved = true;
+    while (excess !== 0 && moved) {
+      moved = false;
+      const step = excess > 0 ? -1 : 1;
+      for (let i = rows.length - 1; i >= 0 && excess !== 0; i--) {
+        if (onlyReduce && rows[i].offset * step >= 0) continue;
+        if (move(rows[i], i, step)) moved = true;
+      }
     }
   }
   return Object.fromEntries(rows.map((r) => [r.date, r.expected + r.offset]));

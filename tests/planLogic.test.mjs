@@ -439,8 +439,22 @@ test("pauses estimées : variables, total égal à l'attendu, jamais mélangées
   const pending = recap([{ d: a, declaration: { status: "pending" } }, { d: b }], [{ startDate: b, endDate: b, type: "cp" }]);
   assert.deepEqual(est(pending, [a, b]), [30, null]);
 
-  // Journées de 6 h (20 min attendues) : jamais sous le minimum légal, donc aucun écart possible.
-  assert.deepEqual(est(recap(dates(3).map((x) => ({ d: x, end: "14:00" }))), dates(3)), [20, 20, 20]);
+  // Journées de 6 h (20 min attendues) : jamais sous le minimum légal ni 3 durées identiques, donc quelques minutes en plus.
+  const legal = est(recap(dates(22).map((x) => ({ d: x, end: "14:00" }))), dates(22));
+  assert.ok(legal.every((m) => m >= 20 && m <= 21));
+  assert.ok(legal.reduce((x, y) => x + y, 0) - 22 * 20 <= 11);
+  // Mois mélangés : 5 min d'écart au plus, jamais 3 durées identiques à la suite, total exact dès que des journées le permettent.
+  const ends = ["12:00", "14:00", "17:00", "13:00", "14:00", "14:00", "17:00"], wait = { "12:00": 12, "13:00": 15, "14:00": 20, "17:00": 30 };
+  for (let shift = 0; shift < 7; shift++) for (let n = 7; n <= 31; n++) {
+    const end = dates(n).map((_, i) => ends[(i * (shift + 1) + shift) % 7]);
+    if (!end.some((e) => e !== "14:00")) continue;
+    const v = est(recap(dates(n).map((d, i) => ({ d, end: end[i] }))), dates(n));
+    v.forEach((m, i) => {
+      assert.ok(Math.abs(m - wait[end[i]]) <= 5);
+      assert.ok(!(i > 1 && m === v[i - 1] && m === v[i - 2]), v.join(" "));
+    });
+    assert.equal(v.reduce((x, y) => x + y, 0), end.reduce((x, e) => x + wait[e], 0));
+  }
   // Matinées courtes (12 min attendues) : les écarts restent possibles, total exact.
   const short = est(recap(dates(5).map((x) => ({ d: x, end: "12:00" }))), dates(5));
   assert.equal(short.reduce((x, y) => x + y, 0), 60);
