@@ -198,7 +198,7 @@ function RecapSheet({ emp, weeks, totals, year, month, sites = [] }) {
               );})}
               <tr style={{ fontWeight: 600 }}>
                 <td style={cell} colSpan={4}>Total semaine</td>
-                <td style={cell}>{w.breakExpected || w.breakTaken ? `${minutesToHHhMM(w.breakTaken)}${w.breakEstimated ? ` + ${minutesToHHhMM(w.breakEstimated)} estimées` : ""} / ${minutesToHHhMM(w.breakExpected)}` : "—"}</td>
+                <td style={cell}>{w.breakExpected || w.breakTaken ? `${minutesToHHhMM(w.breakTaken + w.breakEstimated)} / ${minutesToHHhMM(w.breakExpected)}${w.breakEstimated ? ` (dont ${minutesToHHhMM(w.breakEstimated)} estimées)` : ""}` : "—"}</td>
                 <td style={cell}>{minutesToHHhMM(w.workedMinutes)}</td>
                 <td style={cell}>
                   {w.overtimeMinutes > 0
@@ -221,8 +221,8 @@ function RecapSheet({ emp, weeks, totals, year, month, sites = [] }) {
         <Total label="Total heures de présence" value={minutesToHHhMM(totals.workedMinutes)} />
         <Total label={totals.overtimeType === "complementary" ? "H. complémentaires" : "H. supplémentaires"} value={minutesToHHhMM(totals.overtimeMinutes)} />
         <Total label="Absences" value={String(totals.absences)} />
-        <Total label="Pauses prises / attendues (3 min/h = 5 %)" value={`${minutesToHHhMM(totals.breakTaken)} / ${minutesToHHhMM(totals.breakExpected)}${totals.breakPending ? ` · ${totals.breakPending} j à régulariser` : ""}`} />
-        {totals.breakEstimated > 0 && <Total label="Pauses estimées, non pointées" value={minutesToHHhMM(totals.breakEstimated)} />}
+        <Total label="Pauses prises / attendues (3 min/h = 5 %)" value={`${minutesToHHhMM(totals.breakTaken + totals.breakEstimated)} / ${minutesToHHhMM(totals.breakExpected)}${totals.breakPending ? ` · ${totals.breakPending} j à régulariser` : ""}`}
+          detail={totals.breakEstimated > 0 ? `dont ${minutesToHHhMM(totals.breakTaken)} enregistrées et ${minutesToHHhMM(totals.breakEstimated)} estimées, non pointées` : null} />
       </div>
 
       <div style={{ marginTop: 30, display: "flex", justifyContent: "space-between", gap: 40 }}>
@@ -233,8 +233,8 @@ function RecapSheet({ emp, weeks, totals, year, month, sites = [] }) {
   );
 }
 
-function Total({ label, value }) {
-  return <div><div style={{ fontSize: 12, color: "var(--text-dim)" }}>{label}</div><div style={{ fontSize: 18, fontWeight: 700 }}>{value}</div></div>;
+function Total({ label, value, detail = null }) {
+  return <div><div style={{ fontSize: 12, color: "var(--text-dim)" }}>{label}</div><div style={{ fontSize: 18, fontWeight: 700 }}>{value}</div>{detail && <div style={{ fontSize: 12, color: "var(--text-dim)" }}>{detail}</div>}</div>;
 }
 function Sign({ label }) {
   return (
