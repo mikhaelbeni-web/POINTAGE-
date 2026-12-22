@@ -6,6 +6,7 @@ import {
   computeBalance, paginateRows, mondayOf, weeksOfMonth, contractMonthMinutes, DEFAULT_PLAN_SETTINGS,
 } from "../src/lib/planLogic.js";
 import { computeDay, countedMinutes } from "../src/lib/timeLogic.js";
+import { staffForRole } from "../src/lib/staff.js";
 
 const S = { ...DEFAULT_PLAN_SETTINGS, lateToleranceMinutes: 5 };
 const date = "2026-10-20";
@@ -325,4 +326,17 @@ test("journée coupée : une régularisation couvre toute la journée", () => {
   const b1 = { ...day, breakOut: at("10:05"), breakIn: at("10:27") };
   assert.equal(run(b1).declaredBreakMinutes, 15);
   assert.equal(run({ ...b1, breakOut2: at("15:00"), breakIn2: at("15:10") }).declaredBreakMinutes, 32);
+});
+
+test("fiche « Directeur » : visible par l'admin seulement, la fiche nominative reste visible par tous", () => {
+  const emps = [
+    { id: "a", firstName: "Directeur", displayName: "Directeur Luce Passy" },
+    { id: "b", firstName: " DIRECTEUR ", displayName: "Directeur Baradis" },
+    { id: "c", firstName: "Nizar", displayName: "BALI Nizar", category: "cadre" },
+    { id: "d", displayName: "Sans prénom" },
+  ];
+  const ids = (role) => staffForRole(emps, role).map((e) => e.id).join("");
+  assert.equal(ids("admin"), "abcd");
+  assert.equal(ids("director"), "cd");
+  assert.equal(ids("supervisor"), "cd");
 });
