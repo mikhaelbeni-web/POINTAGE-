@@ -21,7 +21,7 @@
 // ============================================================
 import { getDoc, queryDocs, setDoc, watchQuery, serverTimestamp, runTransaction, writeBatch, newId, toMs } from "./db";
 import { getSettings, saveSettings, recomputeDayDoc } from "./store";
-import { computePlanDay } from "./planLogic";
+import { computePlanDay, hasPlanning, repeatWeekPlans, addDays, dateToStr, daysBetween } from "./planLogic";
 
 export const dayKey = (empId, date) => `${empId}_${date}`;
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
@@ -54,7 +54,7 @@ export async function getPlanningHistory(empId) {
 // ---------- Écriture d'un planning (modification possible à tout moment, y compris rétroactive) ----------
 const clean = (p) => (p && p.state ? (p.state === "off" ? { state: "off" } : { state: "worked", start: p.start, end: p.end }) : null);
 
-export function planningWrite(batch, planning, before, by) {
+export function planningWrite(batch, planning, before, by, repeat = null) {
   const { siteId, employeeId, date } = planning;
   const id = dayKey(employeeId, date);
   const after = { morning: clean(planning.morning), evening: clean(planning.evening) };
@@ -66,7 +66,7 @@ export function planningWrite(batch, planning, before, by) {
   const histId = newId();
   batch.set("planningHistory", histId, {
     planningId: id, siteId: siteId || null, employeeId, date, before: prev, after, by: by || null,
-    atMs: Date.now(), at: serverTimestamp(), impact: null,
+    atMs: Date.now(), at: serverTimestamp(), impact: null, ...(repeat ? { repeat } : {}),
   });
   return { id, histId };
 }
@@ -90,6 +90,12 @@ export async function savePlannings(list, by, onProgress) {
     });
     await batch.commit();
   }
+  const recomputed = await recomputeChanged(changed, by, onProgress);
+  return { changed: changed.length, recomputed };
+}
+
+/** Recalcule les jours dont le planning vient de changer, 4 à la fois au maximum. */
+async function recomputeChanged(changed, by, onProgress) {
   let done = 0;
   const queue = [...changed];
   const worker = async () => {
@@ -109,7 +115,52 @@ export async function savePlannings(list, by, onProgress) {
     }
   };
   await Promise.all([worker(), worker(), worker(), worker()]);
-  return { changed: changed.length, recomputed: done };
+  return done;
+}
+
+const REPEAT_ROWS = 1000; // jours lus et écrits par étape
+const REPEAT_OPS = 300;   // opérations par écriture groupée (même taille que savePlannings ; délai maximum de la base : 3 s)
+/**
+ * Recopie la semaine modèle (lundi source) du jour start au jour end, pour plusieurs mois.
+ * keep = true : les jours déjà remplis sont gardés ; false : ils sont remplacés (ancien planning dans l'historique).
+ * Avance par étapes de quelques semaines : une interruption laisse des semaines complètes, et relancer
+ * la même duplication reprend où elle s'est arrêtée.
+ * Un jour futur jamais calculé n'a pas de ligne de compteur : elle est créée au premier pointage. Sans cela,
+ * une année de plannings ajouterait des centaines de lignes vides par salarié, relues à chaque tableau de bord.
+ */
+export async function repeatWeek({ source, start, end, employees, keep = true, by, onProgress, shouldStop }) {
+  const inRange = (ids, from, to) => [["employeeId", "in", ids], ["date", ">=", from], ["date", "<=", to]];
+  const model = await queryDocs("plannings", inRange(employees.map((e) => e.id), source, addDays(source, 6)));
+  const withModel = new Set(model.filter(hasPlanning).map((p) => p.employeeId));
+  const staff = employees.filter((e) => withModel.has(e.id));
+  const ids = staff.map((e) => e.id);
+  const out = { changed: 0, kept: 0, employees: staff.length, stopped: false };
+  if (!staff.length) return out;
+  const repeat = { id: newId(), source, start, end };
+  const total = daysBetween(start, end), today = dateToStr(new Date());
+  const step = 7 * Math.min(4, Math.max(1, Math.floor(REPEAT_ROWS / (7 * staff.length))));
+  for (let from = start; from <= end; from = addDays(from, step)) {
+    if (shouldStop && shouldStop()) { out.stopped = true; break; }
+    const last = addDays(from, step - 1), to = last < end ? last : end;
+    const [existing, ledger] = await Promise.all(["plannings", "pauseLedger"].map((c) => queryDocs(c, inRange(ids, from, to))));
+    const before = new Map(existing.map((p) => [p.id, p])), computed = new Set(ledger.map((l) => l.id));
+    const toRecompute = [];
+    let batch = writeBatch(), changed = 0;
+    for (const p of repeatWeekPlans(model, staff, from, to)) {
+      const old = before.get(dayKey(p.employeeId, p.date)) || null;
+      if (keep && hasPlanning(old)) { out.kept++; continue; }
+      const w = planningWrite(batch, p, old, by, repeat);
+      if (!w) continue;
+      changed++;
+      if (p.date <= today || computed.has(w.id)) toRecompute.push({ ...w, employeeId: p.employeeId, date: p.date });
+      if (batch.ops.length >= REPEAT_OPS) { await batch.commit(); batch = writeBatch(); }
+    }
+    await batch.commit();
+    out.changed += changed;
+    await recomputeChanged(toRecompute, by);
+    onProgress && onProgress(daysBetween(start, to), total);
+  }
+  return out;
 }
 
 // ---------- Déclaration de pause ----------
@@ -268,6 +319,8 @@ export async function recomputeStale(empIds, date, by) {
   let n = 0;
   for (const empId of ids) {
     const l = led[empId];
+    // Planning seul (ni pointage, ni déclaration, ni ligne) : rien à compter, la ligne naît au premier pointage.
+    if (!l && ![...days, ...decls].some((x) => x.employeeId === empId)) continue;
     const newest = Math.max(
       ...days.filter((d) => d.employeeId === empId).map(upd), upd(plans.find((p) => p.employeeId === empId)), upd(decls.find((p) => p.employeeId === empId)), 0,
     );
@@ -298,6 +351,7 @@ export const realApi = {
     return queryDocs("plannings", [["date", ">=", from], ["date", "<=", to]]);
   },
   savePlannings,
+  repeatWeek,
   async getDaysRange(from, to) {
     return queryDocs("days", [["date", ">=", from], ["date", "<=", to]]);
   },

@@ -4,6 +4,7 @@ import assert from "node:assert/strict";
 import {
   expectedBreakMinutes, expectedBreakForPlanning, longestContinuousMinutes, periodState, planningStatus, hasPlanning, plannedWorkMinutes, computePlanDay,
   computeBalance, paginateRows, mondayOf, weeksOfMonth, contractMonthMinutes, DEFAULT_PLAN_SETTINGS,
+  repeatEnd, repeatWeekPlans, daysBetween,
 } from "../src/lib/planLogic.js";
 import { computeDay, countedMinutes } from "../src/lib/timeLogic.js";
 
@@ -325,4 +326,33 @@ test("journée coupée : une régularisation couvre toute la journée", () => {
   const b1 = { ...day, breakOut: at("10:05"), breakIn: at("10:27") };
   assert.equal(run(b1).declaredBreakMinutes, 15);
   assert.equal(run({ ...b1, breakOut2: at("15:00"), breakIn2: at("15:10") }).declaredBreakMinutes, 32);
+});
+
+test("dupliquer sur plusieurs mois : semaines entières, passage d'année, changements d'heure", () => {
+  // 28/12/2026 = lundi. 1 mois = 5 semaines, 1 an = 52 semaines ; la fin est toujours un dimanche.
+  assert.equal(repeatEnd("2026-12-28", 1), "2027-01-31");
+  assert.equal(repeatEnd("2026-12-28", 3), "2027-03-28");
+  assert.equal(repeatEnd("2026-12-28", 12), "2027-12-26");
+  assert.equal(daysBetween("2026-12-28", "2027-12-26"), 364);
+  assert.equal(daysBetween("2026-12-28", "2026-12-28"), 1);
+  assert.equal(daysBetween("2026-12-28", "2026-12-27"), 0);
+  assert.equal(daysBetween("2026-12-28", ""), 0);
+
+  const off = { state: "off" };
+  const source = [
+    { employeeId: "a", date: "2026-12-21", morning: worked("08:00", "13:00"), evening: off },  // lundi
+    { employeeId: "a", date: "2026-12-27", morning: off, evening: off },                       // dimanche : repos
+    { employeeId: "a", date: "2026-12-23", morning: null, evening: null },                     // mercredi : à planifier
+    { employeeId: "b", date: "2026-12-22", morning: null, evening: worked("14:00", "19:00") }, // mardi
+    { employeeId: "z", date: "2026-12-21", morning: worked("08:00", "13:00"), evening: off },  // salarié non demandé
+  ];
+  const out = repeatWeekPlans(source, [{ id: "a", siteId: "s1" }, { id: "b", siteId: "s2" }], "2026-12-28", "2027-12-26");
+  assert.equal(out.length, 52 * 3); // a : lundi + dimanche ; b : mardi
+  assert.deepEqual(out[0], { siteId: "s1", employeeId: "a", date: "2026-12-28", morning: worked("08:00", "13:00"), evening: off });
+  const dow = (d) => new Date(d + "T12:00:00").getDay();
+  assert.ok(out.filter((p) => p.employeeId === "a" && p.morning.state === "worked").every((p) => dow(p.date) === 1));
+  assert.ok(out.filter((p) => p.employeeId === "b").every((p) => dow(p.date) === 2 && p.morning === null && p.siteId === "s2"));
+  assert.equal(new Set(out.map((p) => p.employeeId + p.date)).size, out.length); // aucun doublon
+  // Date de fin en milieu de semaine : on s'arrête au jour choisi.
+  assert.deepEqual(repeatWeekPlans(source, [{ id: "a" }], "2026-12-28", "2027-01-04").map((p) => p.date), ["2026-12-28", "2027-01-03", "2027-01-04"]);
 });

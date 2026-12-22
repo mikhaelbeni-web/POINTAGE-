@@ -1,10 +1,10 @@
 "use client";
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { inp, btnPrimary, btnGhost, Modal, ScopeFilters, useScope, groupBySite } from "./PlanUi";
 import {
   periodState, periodMinutes, plannedWorkMinutes, planSettings, fmtMin, mondayOf, addDays, weekDates,
   strToDate, paginateRows, dateToStr, PRESETS_MORNING, PRESETS_EVENING, EMP_COLORS, parseRange,
-  contractMonthMinutes, weeksOfMonth, MONTHS_FR,
+  contractMonthMinutes, weeksOfMonth, MONTHS_FR, hasPlanning, repeatEnd, daysBetween,
 } from "../lib/planLogic";
 import { countedMinutes } from "../lib/timeLogic";
 
@@ -31,7 +31,7 @@ export default function Planning({ employees, sites, allowedSiteIds, canEdit = t
   const [plans, setPlans] = useState({});
   const [days, setDays] = useState([]);
   const [settings, setSettings] = useState(null);
-  const [panel, setPanel] = useState(null); // {type:"cell",emp,date} | "bulk" | "duplicate" | "hours"
+  const [panel, setPanel] = useState(null); // {type:"cell",emp,date} | "bulk" | "duplicate" | "repeat" | "hours"
   const [msg, setMsg] = useState(null);
   const [showPresets, setShowPresets] = useState(false);
 
@@ -123,6 +123,7 @@ export default function Planning({ employees, sites, allowedSiteIds, canEdit = t
           <div style={{ display: "flex", gap: 8, flexWrap: "wrap", marginTop: 16 }}>
             <button onClick={() => setPanel("bulk")} style={btnPrimary}>Saisie groupée</button>
             <button onClick={() => setPanel("duplicate")} style={btnGhost}>Dupliquer une semaine</button>
+            <button onClick={() => { setMsg(null); setPanel("repeat"); }} style={btnGhost}>Dupliquer sur plusieurs mois</button>
             <button onClick={() => setPanel("hours")} style={btnGhost}>Compteur d'heures</button>
           </div>
         )}
@@ -144,6 +145,10 @@ export default function Planning({ employees, sites, allowedSiteIds, canEdit = t
       {panel === "duplicate" && (
         <Duplicate monday={monday} staff={staff} api={api} onClose={() => setPanel(null)}
           onSave={async (list) => { setPanel(null); await savePlans(withSite(list), "Semaine dupliquée"); }} />
+      )}
+      {panel === "repeat" && (
+        <RepeatWeek monday={monday} staff={staff} api={api} managerName={managerName} onClose={() => setPanel(null)}
+          onDone={(t) => { setPanel(null); setMsg({ ok: true, t }); }} />
       )}
       {panel === "hours" && <HoursPanel staff={staff} all={scoped} api={api} settings={settings} curMonth={curMonth} onClose={() => setPanel(null)} />}
 
@@ -401,6 +406,112 @@ function Duplicate({ monday, staff, api, onSave, onClose }) {
       <div style={{ display: "flex", gap: 10, justifyContent: "flex-end" }}>
         <button style={btnGhost} onClick={onClose}>Annuler</button>
         <button disabled={same} style={{ ...btnPrimary, opacity: same ? 0.4 : 1 }} onClick={go}>Dupliquer</button>
+      </div>
+    </Modal>
+  );
+}
+
+// ---------- Dupliquer une semaine sur plusieurs mois ----------
+const REPEAT_CHOICES = [[1, "1 mois"], [3, "3 mois"], [6, "6 mois"], [12, "1 an"]];
+const REPEAT_MAX_DAYS = 2 * 366; // garde-fou contre une année mal tapée
+function RepeatWeek({ monday, staff, api, managerName, onDone, onClose }) {
+  const [src, setSrc] = useState(monday);
+  const [start, setStart] = useState(addDays(monday, 7));
+  const [months, setMonths] = useState(3); // null = date de fin choisie à la main
+  const [until, setUntil] = useState("");
+  const [keep, setKeep] = useState(true);
+  const [planned, setPlanned] = useState(null); // salariés affichés ayant un planning dans la semaine modèle
+  const [progress, setProgress] = useState(null); // { done, total } pendant la copie
+  const [err, setErr] = useState(null);
+  const stop = useRef(false);
+  const end = months ? repeatEnd(start, months) : until;
+  const days = daysBetween(start, end), weeks = Math.ceil(days / 7);
+  useEffect(() => {
+    let off = false;
+    setPlanned(null);
+    api.getPlannings(src, addDays(src, 6)).then((list) => {
+      const ids = new Set(list.filter((p) => hasPlanning(p)).map((p) => p.employeeId));
+      if (!off) setPlanned(staff.filter((e) => ids.has(e.id)).length);
+    }).catch((e) => { if (!off) setErr(`Lecture de la semaine modèle impossible : ${e.message}`); });
+    return () => { off = true; };
+  }, [api, src, staff]);
+
+  const problem = planned === 0 ? "Aucun planning dans la semaine modèle pour les salariés affichés : choisissez une semaine déjà remplie."
+    : !days ? "Choisissez une date de fin après la date de début."
+      : days > REPEAT_MAX_DAYS ? "Deux ans maximum en une fois." : null;
+  const ready = planned > 0 && !problem;
+
+  async function go() {
+    setErr(null); stop.current = false; setProgress({ done: 0, total: days });
+    try {
+      const r = await api.repeatWeek({
+        source: src, start, end, keep, by: managerName, employees: staff.map((e) => ({ id: e.id, siteId: e.siteId || null })),
+        onProgress: (done, total) => setProgress({ done, total }), shouldStop: () => stop.current,
+      });
+      const kept = r.kept ? `, ${r.kept} déjà rempli(s) gardé(s)` : "";
+      onDone(r.stopped ? `Duplication arrêtée · ${r.changed} jour(s) rempli(s)${kept}. Les semaines déjà copiées sont conservées.`
+        : `Semaine dupliquée jusqu'au ${fmtLong(end)} · ${r.changed} jour(s) rempli(s)${kept}.`);
+    } catch (e) {
+      setProgress(null);
+      setErr(`Duplication interrompue : ${e.message}. Relancez-la avec les mêmes choix : elle reprendra où elle s'est arrêtée.`);
+    }
+  }
+  const box = { background: "var(--ink-2)", border: "1px solid var(--line)", borderRadius: 11, padding: 12 };
+  const lab = { fontSize: 12, color: "var(--text-dim)", marginBottom: 8 };
+  const week = (label, v, set) => (
+    <div style={box}>
+      <div style={lab}>{label}</div>
+      <div style={{ display: "flex", alignItems: "center", gap: 6 }}>
+        <button style={navBtn} aria-label={`${label} : semaine précédente`} onClick={() => set(addDays(v, -7))}>‹</button>
+        <div style={{ flex: 1, textAlign: "center", fontSize: 13, fontWeight: 600 }}>{fmtDay(v)} – {fmtDay(addDays(v, 6))}<div style={{ fontSize: 11, fontWeight: 400, color: "var(--text-faint)" }}>{strToDate(addDays(v, 3)).getFullYear()}</div></div>
+        <button style={navBtn} aria-label={`${label} : semaine suivante`} onClick={() => set(addDays(v, 7))}>›</button>
+      </div>
+    </div>
+  );
+  if (progress) {
+    const pct = Math.round((progress.done / progress.total) * 100);
+    return (
+      <Modal onClose={() => {}} title="Duplication en cours">
+        <div role="progressbar" aria-valuenow={pct} aria-valuemin={0} aria-valuemax={100} style={{ height: 8, borderRadius: 4, background: "var(--line)", overflow: "hidden", marginBottom: 12 }}>
+          <div style={{ width: `${pct}%`, height: "100%", background: "var(--brass)", transition: "width .2s" }} />
+        </div>
+        <p style={{ fontSize: 14, color: "var(--text-dim)", marginBottom: 16 }}>{Math.ceil(progress.done / 7)} semaine(s) sur {Math.ceil(progress.total / 7)}. Gardez cette page ouverte.</p>
+        <div style={{ textAlign: "right" }}><button style={btnGhost} onClick={() => { stop.current = true; }}>Arrêter</button></div>
+      </Modal>
+    );
+  }
+  return (
+    <Modal onClose={onClose} title="Dupliquer sur plusieurs mois">
+      <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit,minmax(210px,1fr))", gap: 10, marginBottom: 14 }}>
+        {week("Semaine modèle", src, setSrc)}
+        {week("Première semaine à remplir", start, setStart)}
+      </div>
+      <div style={{ ...box, marginBottom: 14 }}>
+        <div style={lab}>Pendant</div>
+        <div style={{ display: "flex", gap: 6, flexWrap: "wrap", alignItems: "center" }}>
+          {REPEAT_CHOICES.map(([n, t]) => <button key={n} aria-pressed={months === n} onClick={() => setMonths(n)} style={{ ...chip(months === n), padding: "10px 12px" }}>{t}</button>)}
+          <label style={{ display: "flex", gap: 8, alignItems: "center", fontSize: 13, color: "var(--text-dim)", marginLeft: 4 }}>jusqu'au
+            <input type="date" value={end} min={start} onChange={(e) => { setMonths(null); setUntil(e.target.value); }} style={{ ...inp, width: 160, padding: "8px 9px", fontSize: 14 }} />
+          </label>
+        </div>
+      </div>
+      <div style={{ ...box, marginBottom: 14 }}>
+        <div style={lab}>Jours déjà remplis sur cette période</div>
+        <div style={{ display: "flex", gap: 6 }}>
+          {[[true, "Les garder"], [false, "Les remplacer"]].map(([k, t]) => <button key={t} aria-pressed={keep === k} onClick={() => setKeep(k)} style={{ ...chip(keep === k), flex: 1, padding: "10px 4px" }}>{t}</button>)}
+        </div>
+      </div>
+      <p style={{ fontSize: 13, lineHeight: 1.5, color: problem ? "var(--amber)" : "var(--text-dim)", marginBottom: 16 }}>
+        {problem || (planned == null ? "Lecture de la semaine modèle…" : <>
+          <b style={{ color: "var(--text)" }}>{weeks} semaine(s), du {fmtLong(start)} au {fmtLong(end)}, pour {planned} salarié(s).</b>{" "}
+          {keep ? "Seuls les jours vides sont remplis." : "Les jours déjà remplis sont remplacés ; l'ancien planning reste dans l'historique."}{" "}
+          Un jour « à planifier » dans la semaine modèle n'est pas copié. Les jours fériés et les congés sont remplis comme les autres jours.
+        </>)}
+      </p>
+      {err && <p style={{ color: "var(--red)", fontSize: 13, marginBottom: 12 }}>{err}</p>}
+      <div style={{ display: "flex", gap: 10, justifyContent: "flex-end" }}>
+        <button style={btnGhost} onClick={onClose}>Annuler</button>
+        <button disabled={!ready} style={{ ...btnPrimary, opacity: ready ? 1 : 0.4 }} onClick={go}>Dupliquer</button>
       </div>
     </Modal>
   );

@@ -407,4 +407,28 @@ export function weeksOfMonth(year, month) {
   while (strToDate(cur) <= last) { out.push(cur); cur = addDays(cur, 7); }
   return out;
 }
+
+// ---------- Duplication d'une semaine modèle sur plusieurs mois ----------
+/** Dernier jour (dimanche) d'une duplication de n mois : semaines entières, 1 mois = 5, 3 = 13, 6 = 26, 1 an = 52. */
+export const repeatEnd = (startMonday, months) => addDays(startMonday, Math.ceil((months * 52) / 12) * 7 - 1);
+/** Nombre de jours de from à to inclus (0 si to est avant from ou si une date est vide). */
+export const daysBetween = (from, to) => (from && to && to >= from ? Math.round((strToDate(to) - strToDate(from)) / 86400000) + 1 : 0);
+/**
+ * Plannings à écrire du jour from au jour to inclus : chaque jour reprend le même jour de la semaine modèle.
+ * Un jour « à planifier » dans le modèle n'est pas recopié : il ne crée rien et n'efface rien.
+ */
+export function repeatWeekPlans(sourcePlans, employees, from, to) {
+  const model = {};
+  sourcePlans.filter(hasPlanning).forEach((p) => (model[`${p.employeeId}_${strToDate(p.date).getDay()}`] = p));
+  const out = [];
+  for (let d = from; d <= to; d = addDays(d, 1)) {
+    const dow = strToDate(d).getDay();
+    for (const e of employees) {
+      const p = model[`${e.id}_${dow}`];
+      if (p) out.push({ siteId: e.siteId || null, employeeId: e.id, date: d, morning: p.morning || null, evening: p.evening || null });
+    }
+  }
+  return out;
+}
+
 export const MONTHS_FR = ["Janvier", "Février", "Mars", "Avril", "Mai", "Juin", "Juillet", "Août", "Septembre", "Octobre", "Novembre", "Décembre"];
