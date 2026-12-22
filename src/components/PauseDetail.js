@@ -59,7 +59,7 @@ export default function PauseDetail({ emp, api, settings, canEdit, managerName, 
             <Stat label={bal.compensation === "net" ? "Solde net (compensé)" : "Solde net (information)"} value={signed(bal.netBalance)} c="var(--text)" />
           </div>
           <p style={{ fontSize: 13, color: "var(--text-dim)", marginBottom: 12 }}>
-            Calcul : pour chaque journée comptée, pause prise − pause attendue. La pause prise vient des heures de pause réelles (badgées ou corrigées), sinon de la déclaration faite au départ. Les minutes manquantes et supplémentaires sont {bal.compensation === "net" ? "compensées entre elles (règle « solde net »)" : "gardées séparées : une pause en plus ne compense pas une pause manquante (règle actuelle)"}. Le solde n'est jamais remis à zéro ; {bal.daysCounted} journée(s) comptée(s)
+            Calcul : pour chaque journée comptée, pause prise − pause due. La pause due est calculée sur la présence réelle. La pause prise vient des heures de pause réelles (badgées ou corrigées), sinon de la déclaration faite au départ. Les minutes manquantes et supplémentaires sont {bal.compensation === "net" ? "compensées entre elles (règle « solde net »)" : "gardées séparées : une pause en plus ne compense pas une pause manquante (règle actuelle)"}. Le solde n'est jamais remis à zéro ; {bal.daysCounted} journée(s) comptée(s)
             {bal.pendingDays > 0 ? `, ${bal.pendingDays} en attente de régularisation (non comptée${bal.pendingDays > 1 ? "s" : ""})` : ""}.
             Il est recalculable à tout moment depuis le planning, les pointages et les déclarations.
           </p>
@@ -67,7 +67,7 @@ export default function PauseDetail({ emp, api, settings, canEdit, managerName, 
           <h4 style={{ margin: "14px 0 6px", fontSize: 14 }}>Journées</h4>
           <div style={{ maxHeight: 250, overflowY: "auto", border: "1px solid var(--line)", borderRadius: 10 }}>
             <table style={{ width: "100%", borderCollapse: "collapse", fontSize: 12 }}>
-              <thead><tr>{["Date", "Attendue", "Prise", "Écart", "Cumul net", ""].map((h) => <th key={h} style={{ textAlign: "left", padding: 6, color: "var(--text-dim)", background: "var(--ink-2)" }}>{h}</th>)}</tr></thead>
+              <thead><tr>{["Date", "Due", "Prise", "Écart", "Cumul net", ""].map((h) => <th key={h} style={{ textAlign: "left", padding: 6, color: "var(--text-dim)", background: "var(--ink-2)" }}>{h}</th>)}</tr></thead>
               <tbody>
                 {rows.filter((r) => r.hasPlanning).map((r) => {
                   if (r.counted) run += r.deltaBreakMinutes;
@@ -96,7 +96,7 @@ export default function PauseDetail({ emp, api, settings, canEdit, managerName, 
               <b>Historique des changements de cette journée</b>
               {ledgerHist.length === 0 ? <div style={{ color: "var(--text-faint)" }}>Aucun changement enregistré.</div> : ledgerHist.map((h) => (
                 <div key={h.id} style={{ marginTop: 4 }}>
-                  {new Date(h.atMs).toLocaleString("fr-FR")} · {h.reason}{h.by ? ` (${h.by})` : ""} : attendue {h.before ? fmtMin(h.before.expectedBreakMinutes) : "—"} → {fmtMin(h.after.expectedBreakMinutes)}, écart {h.before ? signed(h.before.deltaBreakMinutes) : "—"} → {signed(h.after.deltaBreakMinutes)} ({h.after.state})
+                  {new Date(h.atMs).toLocaleString("fr-FR")} · {h.reason}{h.by ? ` (${h.by})` : ""} : due {h.before ? fmtMin(h.before.expectedBreakMinutes) : "—"} → {fmtMin(h.after.expectedBreakMinutes)}, écart {h.before ? signed(h.before.deltaBreakMinutes) : "—"} → {signed(h.after.deltaBreakMinutes)} ({h.after.state})
                 </div>
               ))}
             </div>
@@ -113,7 +113,7 @@ export default function PauseDetail({ emp, api, settings, canEdit, managerName, 
               <div key={h.id} style={{ padding: "5px 0", borderTop: "1px solid var(--line)" }}>
                 <b>{h.date}</b> · modifié le {new Date(h.atMs).toLocaleString("fr-FR")}{h.by ? ` par ${h.by}` : ""}<br />
                 avant : {planText(h.before)} → après : {planText(h.after)}
-                {h.impact && <div style={{ color: "var(--text-dim)" }}>Conséquence : temps prévu {fmtMin(h.impact.plannedBefore)} → {fmtMin(h.impact.plannedAfter)}, pause attendue {fmtMin(h.impact.expectedBefore)} → {fmtMin(h.impact.expectedAfter)}, écart de pause {signed(h.impact.deltaBefore)} → {signed(h.impact.deltaAfter)}</div>}
+                {h.impact && <div style={{ color: "var(--text-dim)" }}>Conséquence : temps prévu {fmtMin(h.impact.plannedBefore)} → {fmtMin(h.impact.plannedAfter)}, pause prévue {fmtMin(h.impact.expectedBefore)} → {fmtMin(h.impact.expectedAfter)}, écart de pause {signed(h.impact.deltaBefore)} → {signed(h.impact.deltaAfter)}</div>}
               </div>
             )))}
           </div>
@@ -146,10 +146,10 @@ function Regularise({ row, onSave, onClose }) {
   return (
     <Modal title={`Régulariser la pause du ${row.date}`} onClose={onClose}>
       <p style={{ fontSize: 13, color: "var(--text-dim)", marginBottom: 10 }}>
-        Pause attendue : {fmtMin(row.expectedBreakMinutes)}. L'heure réelle de départ du pointage n'est pas modifiée. Saisir ce que le salarié a réellement déclaré ou confirmé ; la trace (qui, quand, motif si renseigné) est conservée.
+        Pause due : {fmtMin(row.expectedBreakMinutes)} · pause prévue au planning : {fmtMin(row.plannedBreakMinutes ?? row.expectedBreakMinutes)}. L'heure réelle de départ du pointage n'est pas modifiée. Saisir ce que le salarié a réellement déclaré ou confirmé ; la trace (qui, quand, motif si renseigné) est conservée.
       </p>
       <select style={{ ...inp, marginBottom: 10 }} value={status} onChange={(e) => setStatus(e.target.value)}>
-        <option value="taken">Pauses prévues prises</option>
+        <option value="taken">Pauses prévues au planning prises</option>
         <option value="partial">Pause partielle</option>
         <option value="none">Pause non prise</option>
       </select>

@@ -115,7 +115,7 @@ export function buildMonthlyRecap(emp, settings, days, leaves, year, month, ledg
 }
 
 /**
- * Pause prise / attendue d'un jour. Attendue = règle du planning (3 min/h soit 5 % du temps prévu,
+ * Pause prise / due d'un jour. Due (breakExpected) = règle appliquée à la présence réelle (3 min/h soit 5 %,
  * 20 min dès 6 h, 30 min dès 8 h d'affilée), lue dans le compteur de pauses. Prise = heures de pause
  * réelles, sinon pause déclarée au départ (ou régularisée). breakPending = ni heures ni déclaration définitive.
  */
@@ -130,9 +130,12 @@ export function pauseOfDay(d, l) {
   return { breakTaken: taken, breakExpected: offPlan ? null : expected, breakPending: pending, offPlan };
 }
 
-// Écarts (minutes) appliqués tour à tour à la pause attendue ; leur somme est nulle.
+// Écarts (minutes) appliqués tour à tour à la pause prévue au planning ; leur somme est nulle.
 const ESTIMATE_OFFSETS = [2, -2, 3, -4, 5, -3, 4, -5];
-const ESTIMATE_MAX_OFFSET = 5; // de part et d'autre de l'attendue, donc 10 min entre la plus courte et la plus longue
+const ESTIMATE_MAX_OFFSET = 5; // de part et d'autre de la pause prévue, donc 10 min entre la plus courte et la plus longue
+
+// Lignes calculées avant la pause due : expectedBreakMinutes y est encore la pause prévue.
+const plannedBreakOf = (l) => l.plannedBreakMinutes ?? l.expectedBreakMinutes ?? 0;
 
 /** Vrai si le jour i fait partie de 3 pauses de même durée à la suite. */
 function inTriple(rows, i) {
@@ -142,14 +145,15 @@ function inTriple(rows, i) {
 
 /**
  * Pause ESTIMÉE des jours terminés sans aucune pause enregistrée : { date: minutes }.
- * Elle varie de quelques minutes autour de la pause attendue et le total des jours estimés est égal au
- * total attendu de ces jours, sans 3 durées identiques à la suite. Seule exception au total exact : un mois
+ * Elle varie de quelques minutes autour de la pause PRÉVUE au planning (le salarié la prend avant de savoir s'il
+ * partira plus tôt ou plus tard) et le total des jours estimés est égal au total prévu de ces jours, sans 3 durées identiques à la suite. Seule exception au total exact : un mois
  * de journées toutes au minimum légal, où varier sans descendre dessous ajoute quelques minutes. Ce n'est pas un pointage : elle est calculée à l'affichage, jamais écrite
  * en base et reste séparée de la pause prise (breakTaken) ; elle doit toujours
  * être signalée comme estimée à l'écran et à l'impression (jours listés au-dessus des signatures).
  * Un jour avec une pause réelle ou déclarée, même sur un seul bloc, n'est jamais estimé.
  * Un jour aux heures de pause incohérentes non plus : il reste à régulariser tant qu'il n'est pas corrigé.
- * Une journée d'au moins 6 h n'est jamais estimée sous le minimum légal (20 min).
+ * Un départ validé « Pause différente ou impossible à déclarer » non plus : le salarié a dit que sa pause était autre.
+ * Une journée d'au moins 6 h prévues n'est jamais estimée sous le minimum légal (20 min).
  * @param items [{ day, ledger }] d'un salarié, triés par date
  */
 export function estimateMissingBreaks(items, settings) {
@@ -158,17 +162,17 @@ export function estimateMissingBreaks(items, settings) {
   const rows = items
     .filter(({ day, ledger }) => {
       const p = pauseOfDay(day, ledger);
-      return p.breakPending && p.breakExpected > 0 && !day.breakMinutes && !hasInvalidBreakTimes(day);
+      return p.breakPending && plannedBreakOf(ledger) > 0 && ledger.declarationStatus !== "pending" && !day.breakMinutes && !hasInvalidBreakTimes(day);
     })
     .map(({ day, ledger }, i) => {
-      const expected = ledger.expectedBreakMinutes;
+      const expected = plannedBreakOf(ledger);
       const legalDay = Math.max(ledger.plannedWorkMinutes || 0, ledger.actualWorkMinutes || 0) >= threshold;
       const lowest = legalDay ? Math.max(-ESTIMATE_MAX_OFFSET, Math.min(0, legalMinutes - expected)) : -Math.min(ESTIMATE_MAX_OFFSET, Math.floor(expected / 2));
       const offset = Math.max(lowest, ESTIMATE_OFFSETS[i % ESTIMATE_OFFSETS.length]);
       return { date: day.date, expected, lowest, offset };
     });
 
-  // Des jours de durées attendues différentes peuvent tomber sur la même estimation : on décale celui qui fait 3 à la suite.
+  // Des jours de durées prévues différentes peuvent tomber sur la même estimation : on décale celui qui fait 3 à la suite.
   rows.forEach((r, i) => {
     const start = r.offset;
     for (const d of [1, -1, 2, -2, 3, -3]) {

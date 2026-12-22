@@ -115,7 +115,8 @@ test("dépassement horaire séparé de la pause (18 h prévu, 19 h réel)", () =
   assert.equal(r.overtimeMinutes, 60);
   assert.equal(r.departureDeltaMinutes, 60);
   assert.equal(r.departureFlag, "over");
-  assert.equal(r.deltaBreakMinutes, 0);                    // les heures en plus ne sont pas des minutes de pause
+  // 5 h de présence : 15 min dues, 12 min prises (pause prévue pour 4 h).
+  assert.deepEqual([r.plannedBreakMinutes, r.expectedBreakMinutes, r.declaredBreakMinutes, r.deltaBreakMinutes], [12, 15, 12, -3]);
 });
 
 test("arrivée anticipée / tardive avec tolérance", () => {
@@ -127,15 +128,15 @@ test("arrivée anticipée / tardive avec tolérance", () => {
 });
 
 test("compteur cumulatif : somme des lignes, recalcul sans double comptage", () => {
-  const mk = (d, decl) => computePlanDay({ planning: plan(worked("08:00", "12:00"), worked("13:00", "17:00")), day: { arrival: at("08:00", d), departure: at("16:00", d) }, declaration: decl, emp: {}, settings: S, date: d });
-  const rows = [mk("2026-10-19", { status: "none" }), mk("2026-10-20", { status: "partial", declaredMinutes: 30 }), mk("2026-10-21", { status: "taken" })];
+  const mk = (d, decl) => computePlanDay({ planning: plan(worked("08:00", "12:00"), worked("13:00", "17:00")), day: { arrival: at("08:00", d), departure: at("12:00", d), arrival2: at("13:00", d), departure2: at("17:00", d) }, declaration: decl, emp: {}, settings: S, date: d });
+  const rows = [mk("2026-10-19", { status: "none", source: "regularisation" }), mk("2026-10-20", { status: "partial", declaredMinutes: 30, source: "regularisation" }), mk("2026-10-21", { status: "taken", source: "regularisation" })];
   // 8 h en deux services -> 24 min attendues : -24, +6, 0
   const b1 = computeBalance(rows, S);
   assert.deepEqual([b1.missingTotal, b1.extraTotal, b1.netBalance], [24, 6, -18]);
   assert.equal(b1.headline, -24);                           // sans compensation : l'extra ne rattrape pas le manquant
   // recalculer les mêmes jours 10 fois donne le même solde
   let again = rows;
-  for (let i = 0; i < 10; i++) again = [mk("2026-10-19", { status: "none" }), mk("2026-10-20", { status: "partial", declaredMinutes: 30 }), mk("2026-10-21", { status: "taken" })];
+  for (let i = 0; i < 10; i++) again = [mk("2026-10-19", { status: "none", source: "regularisation" }), mk("2026-10-20", { status: "partial", declaredMinutes: 30, source: "regularisation" }), mk("2026-10-21", { status: "taken", source: "regularisation" })];
   assert.deepEqual(computeBalance(again, S), b1);
   const net = computeBalance(rows, { ...S, breakCompensation: "net" });
   assert.equal(net.headline, -18);
@@ -146,10 +147,11 @@ test("modification rétroactive : nouvelle référence, mêmes pointages", () =>
   const day = { arrival: at("08:00"), departure: at("16:00") };
   const before = computePlanDay({ planning: plan(worked("08:00", "12:00"), worked("13:00", "17:00")), day, declaration: { status: "partial", declaredMinutes: 20 }, emp: {}, settings: S, date });
   const after = computePlanDay({ planning: plan(worked("08:00", "12:00"), null), day, declaration: { status: "partial", declaredMinutes: 20 }, emp: {}, settings: S, date });
-  assert.equal(before.expectedBreakMinutes, 24); assert.equal(before.deltaBreakMinutes, -4);
-  assert.equal(after.expectedBreakMinutes, 12); assert.equal(after.deltaBreakMinutes, 8);   // 4 h : 5 % seul
+  assert.deepEqual([before.plannedBreakMinutes, after.plannedBreakMinutes], [24, 12]);       // la pause prévue suit le planning
+  assert.deepEqual([before.expectedBreakMinutes, after.expectedBreakMinutes], [30, 30]);    // la pause due suit la présence (8 h)
+  assert.deepEqual([before.deltaBreakMinutes, after.deltaBreakMinutes], [-10, -10]);
   assert.equal(before.actualWorkMinutes, after.actualWorkMinutes);                          // le réel ne change pas
-  assert.deepEqual(computeBalance([after], S).extraTotal, 8);
+  assert.equal(computeBalance([after], S).missingTotal, 10);
 });
 
 test("service qui passe minuit", () => {
@@ -296,17 +298,17 @@ test("journée coupée : pause saisie dans le 2e bloc (08:30-12:30 + 13:34-16:35
   const p = plan(worked("08:30", "12:30"), worked("13:30", "16:30"));
   const base = { arrival: at("08:30"), breakOut: at("10:05"), breakIn: at("10:27"), departure: at("12:30"), arrival2: at("13:34"), departure2: at("16:35") };
   const run = (day, declaration = null) => computePlanDay({ planning: p, day, declaration, emp: {}, settings: S, date });
-  // Rien d'enregistré dans le 2e bloc : l'attendue (9 min) est affichée, jamais comptée comme prise.
+  // Rien d'enregistré dans le 2e bloc : la pause due (3h01 -> 10 min) est affichée, jamais comptée comme prise.
   const before = computeDay(base, {}, S, date);
   assert.deepEqual([before.spanMinutes, before.breakMinutes, before.workedMinutes], [421, 22, 399]);
-  assert.deepEqual(blockPauses(base, p, S), [{ taken: 22, source: "times", expected: 12 }, { taken: null, source: null, expected: 9 }]);
+  assert.deepEqual(blockPauses(base, p, S), [{ taken: 22, source: "times", expected: 12 }, { taken: null, source: null, expected: 10 }]);
   assert.equal(run(base).state, "declaration-missing");
   // Pause 15:00-15:10 saisie : Présence inchangée, Pause 32 min, Travaillé 6h29, jour compté.
   const day = { ...base, breakOut2: at("15:00"), breakIn2: at("15:10") };
   const m = computeDay(day, {}, S, date);
   assert.deepEqual([m.spanMinutes, m.breakMinutes, m.workedMinutes], [421, 32, 389]);
   const r = run(day);
-  assert.deepEqual([r.state, r.declaredBreakMinutes, r.expectedBreakMinutes, r.extraBreakMinutes], ["counted", 32, 21, 11]);
+  assert.deepEqual([r.state, r.declaredBreakMinutes, r.expectedBreakMinutes, r.extraBreakMinutes], ["counted", 32, 22, 10]);
   // Les heures remplacent la déclaration du même bloc : pas de double déduction.
   assert.equal(computeDay({ ...day, breakDecl1: 12, breakDecl2: 9 }, {}, S, date).breakMinutes, 32);
   assert.equal(computeDay({ ...base, breakDecl1: 12, breakDecl2: 9 }, {}, S, date).breakMinutes, 31);
@@ -323,7 +325,7 @@ test("journée coupée : une régularisation couvre toute la journée", () => {
   const day = { arrival: at("08:30"), departure: at("12:30"), arrival2: at("13:34"), departure2: at("16:35") };
   const reg = { status: "partial", declaredMinutes: 15, expectedMinutesAtDeclaration: 21, source: "regularisation" };
   const run = (d) => computePlanDay({ planning: p, day: d, declaration: reg, emp: {}, settings: S, date });
-  assert.deepEqual([run(day).state, run(day).declaredBreakMinutes, run(day).missingBreakMinutes], ["counted", 15, 6]);
+  assert.deepEqual([run(day).state, run(day).declaredBreakMinutes, run(day).missingBreakMinutes], ["counted", 15, 7]);
   // Heures d'un seul bloc : la régularisation reste ; heures des deux blocs : elles la remplacent.
   const b1 = { ...day, breakOut: at("10:05"), breakIn: at("10:27") };
   assert.equal(run(b1).declaredBreakMinutes, 15);
@@ -389,9 +391,9 @@ test("journée normale : les heures de pause réelles comptent comme pause prise
   const run = (declaration, d = day) => computePlanDay({ planning: p, day: d, declaration, emp: {}, settings: S, date });
   // Planning ajouté après coup, aucune déclaration : 17 min prises sur 20, rien à régulariser.
   const r = run(null);
-  assert.deepEqual([r.state, r.expectedBreakMinutes, r.declaredBreakMinutes, r.missingBreakMinutes], ["counted", 20, 17, 3]);
+  assert.deepEqual([r.state, r.expectedBreakMinutes, r.declaredBreakMinutes, r.missingBreakMinutes], ["counted", 17, 17, 0]); // présence 5h37 -> 17 min dues
   assert.equal(r.actualWorkMinutes, 337); // présence inchangée
-  assert.deepEqual(pauseOfDay({ breakMinutes: 17 }, r), { breakTaken: 17, breakExpected: 20, breakPending: false, offPlan: false });
+  assert.deepEqual(pauseOfDay({ breakMinutes: 17 }, r), { breakTaken: 17, breakExpected: 17, breakPending: false, offPlan: false });
   // Le réel prime sur la déclaration, quelle qu'elle soit.
   for (const d of [{ status: "taken" }, { status: "pending" }, { status: "none", source: "regularisation" }]) assert.equal(run(d).declaredBreakMinutes, 17);
   // Double appui (0 min) ou retour manquant : pas une pause, on garde la déclaration.
@@ -435,9 +437,10 @@ test("pauses estimées : variables, total égal à l'attendu, jamais mélangées
   assert.deepEqual([mixed.row[a].breakTaken, mixed.row[b].breakTaken, mixed.row[c].breakTaken], [17, 0, null]);
   assert.deepEqual([mixed.totals.breakTaken, mixed.totals.breakEstimated], [17, 60]);
 
-  // Départ validé « à régulariser » : estimé. Jour de congé : non.
+  // Départ validé « Pause différente ou impossible à déclarer » : à régulariser, jamais estimé. Jour de congé : non plus.
   const pending = recap([{ d: a, declaration: { status: "pending" } }, { d: b }], [{ startDate: b, endDate: b, type: "cp" }]);
-  assert.deepEqual(est(pending, [a, b]), [30, null]);
+  assert.deepEqual(est(pending, [a, b]), [null, null]);
+  assert.equal(pending.row[a].breakPending, true);
 
   // Journées de 6 h (20 min attendues) : jamais sous le minimum légal ni 3 durées identiques, donc quelques minutes en plus.
   const legal = est(recap(dates(22).map((x) => ({ d: x, end: "14:00" }))), dates(22));
@@ -511,4 +514,37 @@ test("Corriger : heures dans le désordre refusées, dans les deux blocs", () =>
   assert.equal(err({ ...ok, ...second }), null);
   assert.deepEqual(err({ ...ok, ...second, breakIn2: "15:50" }), { key: "breakIn2", before: "breakOut2" });
   assert.deepEqual(err({ ...ok, ...second, arrival2: "12:30" }), { key: "arrival2", before: "departure" });
+});
+
+test("pause due : calculée sur la présence réelle, pause prise non pointée sur le planning", async () => {
+  const { dueBreakBlocks } = await import("../src/lib/planLogic.js");
+  const { estimateMissingBreaks } = await import("../src/lib/recap.js");
+  const off = { state: "off" };
+  const run = (p, day, declaration = { status: "taken" }) => {
+    const r = computePlanDay({ planning: p, day, declaration, emp: {}, settings: S, date });
+    return [r.plannedBreakMinutes, r.declaredBreakMinutes, r.expectedBreakMinutes, r.deltaBreakMinutes];
+  };
+  const eight = plan(worked("10:00", "18:00"), off), seven = plan(worked("10:00", "17:00"), off);
+  // Départ avancé (prévu 8 h, parti après 7 h) puis retardé (prévu 7 h, resté 8 h).
+  assert.deepEqual(run(eight, { arrival: at("10:00"), departure: at("17:00") }), [30, 30, 21, 9]);
+  assert.deepEqual(run(seven, { arrival: at("10:00"), departure: at("18:00") }), [21, 21, 30, -9]);
+  // Pause pointée : c'est elle qui compte ; elle fait partie de la présence et ne coupe pas les 8 h.
+  assert.deepEqual(run(eight, { arrival: at("10:00"), breakOut: at("13:00"), breakIn: at("13:21"), departure: at("17:00") }), [30, 21, 21, 0]);
+  assert.deepEqual(run(seven, { arrival: at("10:00"), breakOut: at("13:00"), breakIn: at("13:30"), departure: at("18:00") }), [21, 30, 30, 0]);
+  // Règle sur la présence : 5h45, 6 h, 5h30, 7 h, 5 h, 7h59, 8 h.
+  assert.deepEqual([345, 360, 330, 420, 300, 479, 480].map((m) => dueBreakBlocks({ arrival: 0, departure: m * 60000 }, S)[0]), [18, 20, 17, 21, 15, 24, 30]);
+  // Journée coupée : bloc par bloc, complément légal dès 6 h au total ; vacation passant minuit.
+  const split = (d2) => ({ arrival: at("09:00"), departure: at("13:00"), arrival2: at("14:00"), departure2: d2 && at(d2) });
+  assert.deepEqual(dueBreakBlocks(split("18:00"), S), [12, 12]);
+  assert.deepEqual(dueBreakBlocks(split("16:00"), S), [14, 6]);
+  assert.deepEqual(dueBreakBlocks({ arrival: at("20:00"), departure: at("04:00") }, S), [30]);
+  // Départ pas encore pointé : présence inconnue, la pause prévue reste affichée et rien n'est compté.
+  assert.equal(dueBreakBlocks(split(null), S), null);
+  const open = computePlanDay({ planning: eight, day: { arrival: at("10:00") }, declaration: null, emp: {}, settings: S, date });
+  assert.deepEqual([open.state, open.expectedBreakMinutes, open.counted], ["in-progress", 30, false]);
+  // Rien de pointé ni déclaré : estimation autour de la pause prévue, même si la due est plus basse.
+  const day = { date, arrival: at("10:00"), departure: at("17:00") };
+  const est = (declaration) => estimateMissingBreaks([{ day: { ...day, ...computeDay(day, {}, S, date) }, ledger: computePlanDay({ planning: eight, day, declaration, emp: {}, settings: S, date }) }], S);
+  assert.deepEqual(est(null), { [date]: 30 });
+  assert.deepEqual(est({ status: "pending" }), {});
 });

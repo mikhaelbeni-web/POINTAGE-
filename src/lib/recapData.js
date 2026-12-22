@@ -17,9 +17,13 @@ export async function loadMonthlyRecap(emp, settings, year, month) {
   const readLedger = async () => (await getLedgerRows(emp.id)).filter((l) => l.date >= start && l.date <= end);
   try {
     ledger = await readLedger();
-    // Heures de pause incohérentes : le compteur peut encore contenir l'ancienne durée (23h45). On le recalcule une fois.
-    const outdated = days.filter((d) => hasInvalidBreakTimes(d) && ledger.some((l) => l.date === d.date && (l.computedAt || 0) < (d.updatedAt || 0)));
-    for (const d of outdated) await recomputePlanDay(emp.id, d.date, { reason: "heures de pause incohérentes" });
+    // Lignes calculées par une ancienne version, recalculées une fois : heures de pause incohérentes (23h45) ou
+    // pause encore calculée sur le planning (pas de plannedBreakMinutes, ex. tablette pas encore rechargée).
+    const outdated = days.filter((d) => ledger.some((l) => l.date === d.date && ((l.hasPlanning && l.plannedBreakMinutes == null)
+      || (hasInvalidBreakTimes(d) && (l.computedAt || 0) < (d.updatedAt || 0)))));
+    for (let i = 0; i < outdated.length; i += 4) {
+      await Promise.all(outdated.slice(i, i + 4).map((d) => recomputePlanDay(emp.id, d.date, { reason: "mise à jour du calcul" })));
+    }
     if (outdated.length) ledger = await readLedger();
   } catch (_) { /* pauses indisponibles : heures quand même */ }
   return { ...buildMonthlyRecap(emp, settings, days, leaves, year, month, ledger), stale };
