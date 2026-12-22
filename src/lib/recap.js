@@ -2,7 +2,7 @@
 // recap.js — Agrégation hebdo & mensuelle à partir des jours.
 // ============================================================
 import { weekKey, classifyWeek, countedMinutes } from "./timeLogic.js";
-import { ledgerState } from "./planLogic.js";
+import { ledgerState, planSettings } from "./planLogic.js";
 
 /** Toutes les dates "YYYY-MM-DD" d'un mois (year, month 1-12). */
 export function monthDates(year, month) {
@@ -47,11 +47,14 @@ export function buildMonthlyRecap(emp, settings, days, leaves, year, month, ledg
     }
   });
 
+  const estimates = estimateMissingBreaks(
+    monthDates(year, month).filter((date) => byDate[date] && !leaveByDate[date]).map((date) => ({ day: byDate[date], ledger: ledgerByDate[date] })), settings);
+
   // Regrouper par semaine ISO
   const weeksMap = {};
   for (const date of monthDates(year, month)) {
     const wk = weekKey(date);
-    if (!weeksMap[wk]) weeksMap[wk] = { weekKey: wk, rows: [], workedMinutes: 0, breakTaken: 0, breakExpected: 0, breakPending: 0 };
+    if (!weeksMap[wk]) weeksMap[wk] = { weekKey: wk, rows: [], workedMinutes: 0, breakTaken: 0, breakEstimated: 0, breakExpected: 0, breakPending: 0 };
     const d = byDate[date];
     const leave = leaveByDate[date];
 
@@ -65,7 +68,8 @@ export function buildMonthlyRecap(emp, settings, days, leaves, year, month, ledg
       restViolation = d.restViolation || false;
     } else status = "absent";
 
-    const pause = pauseOfDay(d, ledgerByDate[date]);
+    const pause = { ...pauseOfDay(d, ledgerByDate[date]), breakEstimated: estimates[date] ?? null };
+    if (pause.breakEstimated != null) pause.breakPending = false;
     weeksMap[wk].rows.push({
       date, status, worked, late, restViolation, leaveType: leave || null,
       arrival: d?.arrival || null, departure: d?.departure || null,
@@ -76,6 +80,7 @@ export function buildMonthlyRecap(emp, settings, days, leaves, year, month, ledg
     });
     weeksMap[wk].workedMinutes += worked;
     weeksMap[wk].breakTaken += pause.breakTaken || 0;
+    weeksMap[wk].breakEstimated += pause.breakEstimated || 0;
     weeksMap[wk].breakExpected += pause.breakExpected || 0;
     if (pause.breakPending) weeksMap[wk].breakPending++;
   }
@@ -98,10 +103,11 @@ export function buildMonthlyRecap(emp, settings, days, leaves, year, month, ledg
       absences: t.absences + w.absences,
       restViolations: t.restViolations + w.restViolations,
       breakTaken: t.breakTaken + w.breakTaken,
+      breakEstimated: t.breakEstimated + w.breakEstimated,
       breakExpected: t.breakExpected + w.breakExpected,
       breakPending: t.breakPending + w.breakPending,
     }),
-    { workedMinutes: 0, overtimeMinutes: 0, lateMinutes: 0, absences: 0, restViolations: 0, breakTaken: 0, breakExpected: 0, breakPending: 0 }
+    { workedMinutes: 0, overtimeMinutes: 0, lateMinutes: 0, absences: 0, restViolations: 0, breakTaken: 0, breakEstimated: 0, breakExpected: 0, breakPending: 0 }
   );
   totals.overtimeType = emp.contractType === "part" ? "complementary" : "supplementary";
 
@@ -122,6 +128,48 @@ export function pauseOfDay(d, l) {
   if (l && l.counted) taken = l.declaredBreakMinutes ?? 0;
   else if (!pending && d && d.breakMinutes) taken = d.breakMinutes;
   return { breakTaken: taken, breakExpected: offPlan ? null : expected, breakPending: pending, offPlan };
+}
+
+// Écarts (minutes) appliqués tour à tour à la pause attendue ; leur somme est nulle.
+const ESTIMATE_OFFSETS = [2, -2, 3, -4, 5, -3, 4, -5];
+
+/**
+ * Pause ESTIMÉE des jours terminés sans aucune pause enregistrée : { date: minutes }.
+ * Elle varie de quelques minutes autour de la pause attendue et le total des jours estimés est égal au
+ * total attendu de ces jours. Ce n'est pas un pointage : elle est calculée à l'affichage, jamais écrite
+ * en base ni ajoutée à la pause prise, et doit toujours être affichée comme « estimée, non pointée ».
+ * Un jour avec une pause réelle ou déclarée, même sur un seul bloc, n'est jamais estimé.
+ * Une journée d'au moins 6 h n'est jamais estimée sous le minimum légal (20 min).
+ * @param items [{ day, ledger }] d'un salarié, triés par date
+ */
+export function estimateMissingBreaks(items, settings) {
+  const s = planSettings(settings);
+  const legalMinutes = Number(s.breakLegalMinutes), threshold = Number(s.breakLegalThresholdMinutes);
+  const rows = items
+    .filter(({ day, ledger }) => {
+      const p = pauseOfDay(day, ledger);
+      return p.breakPending && p.breakExpected > 0 && !day.breakMinutes;
+    })
+    .map(({ day, ledger }, i) => {
+      const expected = ledger.expectedBreakMinutes;
+      const legalDay = Math.max(ledger.plannedWorkMinutes || 0, ledger.actualWorkMinutes || 0) >= threshold;
+      const lowest = legalDay ? Math.min(0, legalMinutes - expected) : -Math.floor(expected / 2);
+      const offset = Math.max(lowest, ESTIMATE_OFFSETS[i % ESTIMATE_OFFSETS.length]);
+      return { date: day.date, expected, offset };
+    });
+
+  // Ramène la somme des écarts à zéro, une minute à la fois, en partant de la fin du mois.
+  // En excès, on réduit d'abord les écarts positifs ; en défaut, les négatifs.
+  let excess = rows.reduce((sum, r) => sum + r.offset, 0);
+  while (excess !== 0) {
+    const step = excess > 0 ? -1 : 1;
+    for (let i = rows.length - 1; i >= 0 && excess !== 0; i--) {
+      if (rows[i].offset * step >= 0) continue;
+      rows[i].offset += step;
+      excess += step;
+    }
+  }
+  return Object.fromEntries(rows.map((r) => [r.date, r.expected + r.offset]));
 }
 
 // --- Récap mensuel CADRE : demi-journées, pas d'heures ---------

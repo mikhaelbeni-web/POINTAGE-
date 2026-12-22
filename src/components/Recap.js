@@ -1,9 +1,8 @@
 "use client";
 import { useEffect, useState } from "react";
-import { getDaysRangeHealed, getLeaves, getSettings } from "../lib/store";
-import { buildMonthlyRecap, monthBounds } from "../lib/recap";
+import { getSettings } from "../lib/store";
+import { loadMonthlyRecap } from "../lib/recapData";
 import { minutesToHHhMM } from "../lib/timeLogic";
-import { getLedgerRows } from "../lib/planStore";
 import { inp, btnPrimary, btnGhost } from "./Employees";
 import { leaveLabel } from "./ui";
 
@@ -49,20 +48,15 @@ export default function Recap({ employees, sites = [], allowedSiteIds = null }) 
     setStaleNames([]);
     try {
       const settings = await getSettings();
-      const { start, end } = monthBounds(year, month);
       const targets = empId === "all"
         ? scoped.filter((e) => e.active !== false)
         : scoped.filter((e) => e.id === empId);
       const out = [];
       const stale = [];
       for (const emp of targets) {
-        // Recalcule d'abord les jours restés en suspens (coupure réseau…).
-        const { days, stale: n } = await getDaysRangeHealed(emp, start, end);
+        const { stale: n, ...recap } = await loadMonthlyRecap(emp, settings, year, month);
         if (n > 0) stale.push(`${emp.displayName} (${n} j)`);
-        const leaves = await getLeaves(emp.id, start, end);
-        let ledger = [];
-        try { ledger = (await getLedgerRows(emp.id)).filter((l) => l.date >= start && l.date <= end); } catch (_) { /* pauses indisponibles : heures quand même */ }
-        out.push({ emp, ...buildMonthlyRecap(emp, settings, days, leaves, year, month, ledger) });
+        out.push({ emp, ...recap });
       }
       setStaleNames(stale);
       setRecaps(out);
@@ -204,7 +198,7 @@ function RecapSheet({ emp, weeks, totals, year, month, sites = [] }) {
               );})}
               <tr style={{ fontWeight: 600 }}>
                 <td style={cell} colSpan={4}>Total semaine</td>
-                <td style={cell}>{w.breakExpected || w.breakTaken ? `${minutesToHHhMM(w.breakTaken)} / ${minutesToHHhMM(w.breakExpected)}` : "—"}</td>
+                <td style={cell}>{w.breakExpected || w.breakTaken ? `${minutesToHHhMM(w.breakTaken)}${w.breakEstimated ? ` + ${minutesToHHhMM(w.breakEstimated)} estimées` : ""} / ${minutesToHHhMM(w.breakExpected)}` : "—"}</td>
                 <td style={cell}>{minutesToHHhMM(w.workedMinutes)}</td>
                 <td style={cell}>
                   {w.overtimeMinutes > 0
@@ -218,11 +212,17 @@ function RecapSheet({ emp, weeks, totals, year, month, sites = [] }) {
       ))}
 
       <div style={{ fontSize: 12, color: "var(--text-faint)", marginBottom: 8 }}>⚑ = pointage dans un magasin autre que le magasin de rattachement</div>
+      {totals.breakEstimated > 0 && (
+        <div style={{ fontSize: 12, color: "var(--text-dim)", marginBottom: 8 }}>
+          « estimée, non pointée » = aucune pause n'a été enregistrée ce jour-là. La durée est calculée automatiquement autour de la pause attendue, elle ne vient pas d'un pointage.
+        </div>
+      )}
       <div style={{ marginTop: 8, padding: "12px 0", borderTop: "2px solid var(--line)", display: "flex", gap: 24, flexWrap: "wrap", fontSize: 14 }}>
         <Total label="Total heures de présence" value={minutesToHHhMM(totals.workedMinutes)} />
         <Total label={totals.overtimeType === "complementary" ? "H. complémentaires" : "H. supplémentaires"} value={minutesToHHhMM(totals.overtimeMinutes)} />
         <Total label="Absences" value={String(totals.absences)} />
         <Total label="Pauses prises / attendues (3 min/h = 5 %)" value={`${minutesToHHhMM(totals.breakTaken)} / ${minutesToHHhMM(totals.breakExpected)}${totals.breakPending ? ` · ${totals.breakPending} j à régulariser` : ""}`} />
+        {totals.breakEstimated > 0 && <Total label="Pauses estimées, non pointées" value={minutesToHHhMM(totals.breakEstimated)} />}
       </div>
 
       <div style={{ marginTop: 30, display: "flex", justifyContent: "space-between", gap: 40 }}>
@@ -247,6 +247,7 @@ function Sign({ label }) {
 function pauseText(r) {
   if (r.offPlan) return r.breakTaken != null ? `${r.breakTaken} min · hors planning` : "hors planning";
   const exp = r.breakExpected != null ? `${r.breakExpected} min` : "—";
+  if (r.breakEstimated != null) return `${r.breakEstimated} min estimée, non pointée / ${exp}`;
   if (r.breakPending) return `à régulariser / ${exp}`;
   if (r.breakTaken == null && r.breakExpected == null) return "—";
   return `${r.breakTaken != null ? `${r.breakTaken} min` : "—"} / ${exp}`;

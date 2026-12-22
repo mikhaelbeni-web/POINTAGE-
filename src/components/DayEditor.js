@@ -6,6 +6,7 @@ import { leaveLabel, LEAVE_TYPES } from "./ui";
 import { minutesToHHhMM, timeOnDate, computeDay } from "../lib/timeLogic";
 import { realApi, recomputePlanDay } from "../lib/planStore";
 import { coupureAsBlocks, blockPauses } from "../lib/planLogic";
+import { loadMonthlyRecap } from "../lib/recapData";
 
 const TIME_KEYS = ["arrival", "breakOut", "breakIn", "departure", "arrival2", "breakOut2", "breakIn2", "departure2"];
 const EMPTY_TIMES = Object.fromEntries(TIME_KEYS.map((k) => [k, ""]));
@@ -66,6 +67,7 @@ export default function DayEditor({ emp, date, managerId, onClose }) {
   const [leaveForm, setLeaveForm] = useState({ type: "cp", startDate: date, endDate: date, note: "" });
   const [saving, setSaving] = useState(false);
   const [plan, setPlan] = useState({ planning: null, settings: {} });
+  const [recapRow, setRecapRow] = useState(null); // ligne de ce jour dans le Récap (pause estimée)
 
   useEffect(() => {
     (async () => {
@@ -80,6 +82,18 @@ export default function DayEditor({ emp, date, managerId, onClose }) {
       .then(([ps, st]) => setPlan({ planning: ps.find((p) => p.employeeId === emp.id) || null, settings: st || {} }))
       .catch(() => setPlan({ planning: null, settings: {} }));
   }, [emp.id, date]);
+
+  useEffect(() => {
+    let current = true;
+    setRecapRow(null);
+    if (emp.category === "cadre") return undefined;
+    const [year, month] = date.split("-").map(Number);
+    getSettings()
+      .then((st) => loadMonthlyRecap(emp, st, year, month))
+      .then(({ weeks }) => { if (current) setRecapRow(weeks.flatMap((w) => w.rows).find((r) => r.date === date) || null); })
+      .catch(() => { /* information facultative : la correction reste possible */ });
+    return () => { current = false; };
+  }, [emp.id, date]); // eslint-disable-line
 
   const preview = previewDay({ times, decl, ...plan, date });
   const timeField = (key, label) => (
@@ -124,6 +138,11 @@ export default function DayEditor({ emp, date, managerId, onClose }) {
               <BlockPause label="2e bloc" block={preview.blocks?.[1]} />
             </div>
             <LivePreview times={times} preview={preview} />
+            {recapRow?.breakEstimated != null && !preview.brk && (
+              <div style={{ fontSize: 13, color: "var(--amber)" }}>
+                Pause estimée, non pointée : {recapRow.breakEstimated} min dans le Récap (attendue : {recapRow.breakExpected} min). Saisir les heures de pause réelles la remplace.
+              </div>
+            )}
             <div style={{ display: "flex", justifyContent: "flex-end", gap: 10 }}>
               <button onClick={save} disabled={saving} style={btnPrimary}>{saving ? "…" : "Enregistrer les horaires"}</button>
             </div>
