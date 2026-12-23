@@ -214,7 +214,9 @@ function RecapSheet({ emp, weeks, totals, year, month, sites = [] }) {
 
       <div style={{ fontSize: 12, color: "var(--text-faint)", marginBottom: 8 }}>⚑ = pointage dans un magasin autre que le magasin de rattachement</div>
       {totals.breakEstimated > 0 && (
-       
+        <div style={{ fontSize: 12, color: "var(--text-dim)", marginBottom: 8 }}>
+          Pauses non pointées, estimées automatiquement autour de la pause prévue au planning, les jours suivants : {estimatedDays.join(", ")} {MONTHS[month - 1].toLowerCase()}.
+        </div>
       )}
       <div style={{ marginTop: 8, padding: "12px 0", borderTop: "2px solid var(--line)", display: "flex", gap: 24, flexWrap: "wrap", fontSize: 14 }}>
         <Total label="Total heures de présence" value={minutesToHHhMM(totals.workedMinutes)} />
