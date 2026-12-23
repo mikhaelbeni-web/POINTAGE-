@@ -3,7 +3,7 @@ import { useEffect, useRef, useState } from "react";
 import { fmtMin } from "../lib/planLogic";
 
 // Écran de déclaration de pause, affiché au départ UNIQUEMENT quand un planning existe.
-// Une seule réponse : « J'ai pris ma pause de X minutes » (case à cocher = confirmation).
+// Une seule réponse : « J'ai pris mon temps de pause légal » (case à cocher = confirmation).
 // Le bouton « à régulariser » enregistre quand même le départ (panne, oubli, pause non prise ou
 // partielle) et laisse une trace visible par la direction, qui saisit la valeur réelle ensuite.
 export default function BreakDeclaration({ emp, expected, measured, block = null, onConfirm, onCancel }) {
@@ -33,7 +33,7 @@ export default function BreakDeclaration({ emp, expected, measured, block = null
 
       <label style={{ display: "flex", gap: 14, alignItems: "center", margin: "18px 0 14px", textAlign: "left", fontSize: 19, fontWeight: 600, cursor: "pointer", padding: "16px 18px", borderRadius: 12, background: checked ? "color-mix(in srgb, var(--brass) 16%, var(--ink-2))" : "var(--ink-2)", border: `1.5px solid ${checked ? "var(--brass)" : "var(--line)"}` }}>
         <input type="checkbox" checked={checked} onChange={(e) => setChecked(e.target.checked)} style={{ width: 28, height: 28, accentColor: "var(--brass)", flexShrink: 0 }} />
-        <span>J'ai pris ma pause de {expected} minutes</span>
+        <span>J'ai pris mon temps de pause légal</span>
       </label>
 
       <button onClick={submit} disabled={!canSubmit} style={{
